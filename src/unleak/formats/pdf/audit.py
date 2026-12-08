@@ -1,0 +1,358 @@
+"""Verify for PDFs: attack a redacted file and report what is still recoverable.
+
+Every finding is masked: the report says *that* text is recoverable, where and
+how long it is, never what it says. Checks:
+
+* text drawn under a later filled box (the "black box over text" failure)
+* unapplied redaction annotations
+* invisible, transparent, white or off-page text (OCR layers included)
+* earlier revisions kept by incremental saves, compared with the final text
+* document metadata and XMP
+* comments, form-field values, attachments, JavaScript, hidden layers
+* images that still hold their pixels under a box
+* how much a box's width reveals about the length of what it hides
+* identifiers still visible in the text (optional)
+* known redacted values, searched with a second, independent parser
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable
+
+import pikepdf
+import pymupdf
+import pypdfium2 as pdfium
+
+from unleak.core.contracts import (
+    Box,
+    FileKind,
+    Finding,
+    FindingType,
+    Location,
+    Severity,
+    VerifyReport,
+    mask,
+)
+from unleak.core.pii.engine import detect_text
+from unleak.formats.pdf.textlayer import page_text, part_name
+
+_OVERLAY_MIN_AREA = 4.0
+_COVER_RATIO = 0.6
+
+
+def _box(r: Iterable[float]) -> Box:
+    x0, y0, x1, y1 = tuple(r)
+    return Box(x0=x0, y0=y0, x1=x1, y1=y1)
+
+
+def _overlays(page: pymupdf.Page) -> list[tuple[Box, int]]:
+    """Opaque filled shapes, with the order in which they were drawn."""
+    out = []
+    for d in page.get_drawings():
+        fill = d.get("fill")
+        if fill is None or (d.get("fill_opacity") or 1.0) < 0.9:
+            continue
+        r = d["rect"]
+        if r.width * r.height < _OVERLAY_MIN_AREA:
+            continue
+        out.append((_box(r), int(d.get("seqno", 0))))
+    for annot in page.annots() or []:
+        if annot.type[0] == pymupdf.PDF_ANNOT_SQUARE and annot.colors.get("fill"):
+            out.append((_box(annot.rect), 10**9))  # annotations paint above content
+    # The same cover can appear twice (an annotation and its drawn appearance).
+    unique: dict[tuple, tuple[Box, int]] = {}
+    for box, seq in out:
+        key = tuple(round(v) for v in (box.x0, box.y0, box.x1, box.y1))
+        if key not in unique or seq > unique[key][1]:
+            unique[key] = (box, seq)
+    return list(unique.values())
+
+
+def _is_white(color: tuple[float, ...] | None) -> bool:
+    return bool(color) and all(c >= 0.95 for c in color)
+
+
+def _audit_text(page: pymupdf.Page, overlays: list[tuple[Box, int]]) -> list[Finding]:
+    findings: list[Finding] = []
+    part = part_name(page.number + 1)
+    page_box = _box(page.rect)
+    for span in page.get_texttrace():
+        chars = span.get("chars", ())
+        if not chars:
+            continue
+        text = "".join(chr(c[0]) for c in chars)
+        if not text.strip():
+            continue
+        sbox = _box(span["bbox"])
+        hidden_reason = None
+        if span.get("type") == 3:
+            hidden_reason = "invisible text (render mode 3, typical of OCR layers)"
+        elif (span.get("opacity") or 1.0) <= 0.01:
+            hidden_reason = "fully transparent text"
+        elif not sbox.intersects(page_box):
+            hidden_reason = "text placed outside the visible page"
+        elif _is_white(span.get("color")) and not any(
+            sbox.overlap_ratio(o) > 0.5 for o, _ in overlays
+        ):
+            hidden_reason = "white text on a white page"
+        if hidden_reason:
+            findings.append(Finding(
+                type=FindingType.HIDDEN_TEXT, severity=Severity.HIGH,
+                location=Location(part=part, box=sbox), detail=hidden_reason,
+                preview=mask(text), recovered_length=len(text.strip()),
+            ))
+            continue
+        # Characters covered by a box drawn after them.
+        for obox, oseq in overlays:
+            if oseq <= span.get("seqno", 0):
+                continue
+            covered = [chr(c[0]) for c in chars if _box(c[3]).overlap_ratio(obox) >= _COVER_RATIO]
+            covered_text = "".join(covered).strip()
+            if covered_text:
+                findings.append(Finding(
+                    type=FindingType.TEXT_UNDER_OVERLAY, severity=Severity.CRITICAL,
+                    location=Location(part=part, box=obox),
+                    detail="text is still in the file under a drawn box; copy and paste recovers it",
+                    preview=mask(covered_text), recovered_length=len(covered_text),
+                ))
+    return findings
+
+
+def _audit_annotations(page: pymupdf.Page) -> list[Finding]:
+    findings = []
+    part = part_name(page.number + 1)
+    for annot in page.annots() or []:
+        kind = annot.type[0]
+        if kind == pymupdf.PDF_ANNOT_REDACT:
+            findings.append(Finding(
+                type=FindingType.ANNOTATION, severity=Severity.CRITICAL,
+                location=Location(part=part, box=_box(annot.rect)),
+                detail="redaction was marked but never applied; the content is untouched",
+            ))
+            continue
+        content = (annot.info or {}).get("content", "") or ""
+        if content.strip():
+            findings.append(Finding(
+                type=FindingType.COMMENT, severity=Severity.MEDIUM,
+                location=Location(part=part, box=_box(annot.rect)),
+                detail=f"{annot.type[1]} annotation carries text",
+                preview=mask(content), recovered_length=len(content.strip()),
+            ))
+    for widget in page.widgets() or []:
+        value = widget.field_value
+        if isinstance(value, str) and value.strip() and value not in ("Off", "No"):
+            findings.append(Finding(
+                type=FindingType.FORM_FIELD, severity=Severity.MEDIUM,
+                location=Location(part=part, box=_box(widget.rect)),
+                detail=f"form field '{widget.field_name or '?'}' holds a value",
+                preview=mask(value), recovered_length=len(value.strip()),
+            ))
+    return findings
+
+
+def _image_pixels_intact(doc: pymupdf.Document, page: pymupdf.Page, obox: Box) -> bool:
+    """True when an image under ``obox`` still has varied pixels in that area."""
+    for info in page.get_image_info(xrefs=True):
+        ibox = _box(info["bbox"])
+        if not ibox.intersects(obox) or obox.overlap_ratio(ibox) < 0.3:
+            continue
+        xref = info.get("xref") or 0
+        if not xref:
+            return True  # inline image: cannot inspect, assume intact
+        try:
+            pix = pymupdf.Pixmap(doc, xref)
+        except Exception:
+            return True
+        # Map the overlay into the image's pixel grid.
+        sx = pix.width / max(ibox.width, 1e-6)
+        sy = pix.height / max(ibox.height, 1e-6)
+        x0 = int(max(obox.x0, ibox.x0) - ibox.x0) * sx
+        x1 = int(min(obox.x1, ibox.x1) - ibox.x0) * sx
+        y0 = int(max(obox.y0, ibox.y0) - ibox.y0) * sy
+        y1 = int(min(obox.y1, ibox.y1) - ibox.y0) * sy
+        values = set()
+        n = pix.n
+        samples = pix.samples
+        step_x = max(1, int((x1 - x0) / 24))
+        step_y = max(1, int((y1 - y0) / 24))
+        for y in range(int(y0), max(int(y0) + 1, int(y1)), step_y):
+            for x in range(int(x0), max(int(x0) + 1, int(x1)), step_x):
+                if 0 <= x < pix.width and 0 <= y < pix.height:
+                    off = (y * pix.width + x) * n
+                    values.add(bytes(samples[off : off + n]))
+            if len(values) > 2:
+                return True
+    return False
+
+
+def _audit_images(doc: pymupdf.Document, page: pymupdf.Page, overlays) -> list[Finding]:
+    part = part_name(page.number + 1)
+    return [
+        Finding(type=FindingType.IMAGE_UNDER_OVERLAY, severity=Severity.HIGH,
+                location=Location(part=part, box=obox),
+                detail="an image under this box still holds its original pixels")
+        for obox, _ in overlays
+        if _image_pixels_intact(doc, page, obox)
+    ]
+
+
+def _length_leaks(page: pymupdf.Page, overlays) -> list[Finding]:
+    """A box's width reveals roughly how many characters it hides."""
+    part = part_name(page.number + 1)
+    findings = []
+    words = page.get_text("words")
+    for obox, _ in overlays:
+        same_line = [w for w in words if abs(((w[1] + w[3]) / 2) - ((obox.y0 + obox.y1) / 2)) < 3]
+        chars = sum(len(w[4]) for w in same_line)
+        width = sum(w[2] - w[0] for w in same_line)
+        if chars and width and obox.height < 40:
+            estimate = round(obox.width / (width / chars))
+            if estimate >= 1:
+                findings.append(Finding(
+                    type=FindingType.LENGTH_LEAK, severity=Severity.LOW,
+                    location=Location(part=part, box=obox),
+                    detail=f"box width suggests about {estimate} hidden characters",
+                    recovered_length=estimate,
+                ))
+    return findings
+
+
+def _audit_revisions(data: bytes, final_words: set[str]) -> list[Finding]:
+    ends = [m.end() for m in re.finditer(rb"%%EOF[\r\n]*", data)]
+    if len(ends) <= 1:
+        return []
+    findings = []
+    lost: set[str] = set()
+    for end in ends[:-1]:
+        try:
+            with pymupdf.open(stream=data[:end], filetype="pdf") as old:
+                for p in old:
+                    lost |= {w[4] for w in p.get_text("words")} - final_words
+        except Exception:  # noqa: S112 - a damaged old revision cannot leak more than it shows
+            continue
+    if lost:
+        sample = " ".join(sorted(lost)[:5])
+        findings.append(Finding(
+            type=FindingType.PREVIOUS_REVISION, severity=Severity.HIGH,
+            location=Location(part="file"),
+            detail=f"{len(ends) - 1} earlier revision(s) kept by incremental saves contain "
+                   f"{len(lost)} word(s) missing from the final version",
+            preview=mask(sample), recovered_length=len(lost),
+        ))
+    else:
+        findings.append(Finding(
+            type=FindingType.PREVIOUS_REVISION, severity=Severity.LOW,
+            location=Location(part="file"),
+            detail="incremental-save history present but no text differs",
+        ))
+    return findings
+
+
+def _audit_document(doc: pymupdf.Document, pdf: pikepdf.Pdf) -> list[Finding]:
+    findings = []
+    meta = doc.metadata or {}
+    personal = {k: v for k, v in meta.items()
+                if v and k in ("author", "title", "subject", "keywords", "creator")}
+    if personal:
+        sev = Severity.MEDIUM if meta.get("author") else Severity.LOW
+        findings.append(Finding(
+            type=FindingType.METADATA, severity=sev, location=Location(part="metadata"),
+            detail="document properties set: " + ", ".join(sorted(personal)),
+        ))
+    if (doc.get_xml_metadata() or "").strip():
+        findings.append(Finding(type=FindingType.METADATA, severity=Severity.LOW,
+                                location=Location(part="xmp"), detail="XMP metadata packet present"))
+    if doc.embfile_count():
+        findings.append(Finding(
+            type=FindingType.ATTACHMENT, severity=Severity.HIGH, location=Location(part="attachments"),
+            detail=f"{doc.embfile_count()} embedded file(s) travel with this PDF",
+        ))
+    root = pdf.Root
+    has_js = "/JavaScript" in root.get("/Names", {}) or "/JS" in str(root.get("/OpenAction", ""))
+    if not has_js:
+        for page in pdf.pages:
+            if "/AA" in page.obj:
+                has_js = True
+                break
+    if has_js:
+        findings.append(Finding(type=FindingType.JAVASCRIPT, severity=Severity.MEDIUM,
+                                location=Location(part="javascript"),
+                                detail="document contains JavaScript or automatic actions"))
+    try:
+        hidden = [o for o in (doc.get_ocgs() or {}).values() if not o.get("on", True)]
+    except Exception:
+        hidden = []
+    if hidden:
+        findings.append(Finding(
+            type=FindingType.HIDDEN_LAYER, severity=Severity.MEDIUM, location=Location(part="layers"),
+            detail=f"{len(hidden)} layer(s) switched off; their content is still in the file",
+        ))
+    return findings
+
+
+def _normalise(s: str) -> str:
+    return re.sub(r"[\s\-]", "", s).lower()
+
+
+def _second_parser_hits(data: bytes, secrets: list[str]) -> list[str]:
+    """Look for known redacted values with pdfium and raw content streams."""
+    wanted = {_normalise(s): s for s in secrets if len(_normalise(s)) >= 4}
+    if not wanted:
+        return []
+    corpus: list[str] = []
+    pdf = pdfium.PdfDocument(data)
+    try:
+        for i in range(len(pdf)):
+            textpage = pdf[i].get_textpage()
+            corpus.append(textpage.get_text_range())
+    finally:
+        pdf.close()
+    with pikepdf.open(_bio(data)) as pk:
+        for obj in pk.objects:
+            if isinstance(obj, pikepdf.Stream):
+                try:
+                    corpus.append(obj.read_bytes().decode("latin-1", "ignore"))
+                except Exception:  # noqa: S112 - undecodable stream: nothing readable to match
+                    continue
+            elif isinstance(obj, pikepdf.String):
+                corpus.append(str(obj))
+    haystack = _normalise(" ".join(corpus))
+    return [orig for norm, orig in wanted.items() if norm in haystack]
+
+
+def _bio(data: bytes):
+    from io import BytesIO
+
+    return BytesIO(data)
+
+
+def audit_pdf(data: bytes, secrets: list[str] | None = None, pii_severity: Severity = Severity.INFO) -> VerifyReport:
+    findings: list[Finding] = []
+    with pymupdf.open(stream=data, filetype="pdf") as doc, pikepdf.open(_bio(data)) as pk:
+        final_words: set[str] = set()
+        for page in doc:
+            overlays = _overlays(page)
+            findings += _audit_text(page, overlays)
+            findings += _audit_annotations(page)
+            findings += _audit_images(doc, page, overlays)
+            findings += _length_leaks(page, overlays)
+            final_words |= {w[4] for w in page.get_text("words")}
+            if pii_severity is not Severity.INFO or secrets is not None:
+                pt = page_text(page)
+                for det in detect_text(pt.text, part_name(page.number + 1)):
+                    for box in pt.boxes_for(det.location.start, det.location.end):
+                        findings.append(Finding(
+                            type=FindingType.REMAINING_PII, severity=pii_severity,
+                            location=Location(part=det.location.part, box=box),
+                            detail=f"visible {det.entity.value}", preview=det.preview,
+                        ))
+        findings += _audit_revisions(data, final_words)
+        findings += _audit_document(doc, pk)
+    for value in _second_parser_hits(data, secrets or []):
+        findings.append(Finding(
+            type=FindingType.REMAINING_PII, severity=Severity.CRITICAL, location=Location(part="file"),
+            detail="a redacted value is still present (found by an independent parser)",
+            preview=mask(value), recovered_length=len(value),
+        ))
+    return VerifyReport(kind=FileKind.PDF, findings=tuple(findings), parser="pymupdf+pdfium+qpdf")
