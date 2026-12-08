@@ -1,0 +1,55 @@
+"""The interface every format adapter implements."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Protocol
+
+from unleak.core.contracts import Detection, FileKind, JobOptions, Plan, VerifyReport
+
+
+@dataclass
+class DetectResult:
+    detections: list[Detection]
+    # Raw sensitive values, kept only in memory for the life of one job so Verify
+    # can prove they are gone. Never logged, stored or sent between processes.
+    secrets: list[str] = field(default_factory=list)
+
+
+class Adapter(Protocol):
+    kind: FileKind
+
+    def detect(self, data: bytes, options: JobOptions) -> DetectResult: ...
+
+    def apply(self, data: bytes, plan: Plan) -> bytes: ...
+
+    def verify(self, data: bytes, secrets: list[str]) -> VerifyReport: ...
+
+
+_REGISTRY: dict[FileKind, Adapter] = {}
+_builtin_loaded = False
+
+
+def register(adapter: Adapter) -> Adapter:
+    _REGISTRY[adapter.kind] = adapter
+    return adapter
+
+
+def get_adapter(kind: FileKind) -> Adapter:
+    global _builtin_loaded
+    if not _builtin_loaded:
+        # A flag, not "registry empty": importing one adapter directly must not
+        # stop the others from loading.
+        _load_builtin()
+        _builtin_loaded = True
+    try:
+        return _REGISTRY[kind]
+    except KeyError:
+        raise LookupError(f"no adapter for {kind.value} files yet") from None
+
+
+def _load_builtin() -> None:
+    # Imported lazily so the core stays importable without format libraries.
+    from unleak.formats import email, text  # noqa: F401
+    from unleak.formats.office import docx, pptx, xlsx  # noqa: F401
+    from unleak.formats.pdf import adapter  # noqa: F401
