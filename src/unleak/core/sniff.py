@@ -1,0 +1,107 @@
+"""Decide what a file really is from its bytes, never from its name.
+
+Also rejects polyglots: files that are valid as two formats at once, a trick
+used to smuggle content past one parser into another.
+"""
+
+from __future__ import annotations
+
+import zipfile
+from io import BytesIO
+
+from unleak.core.contracts import FileKind
+
+
+class UnsupportedFile(ValueError):
+    """The file's format is not supported or not safe to process."""
+
+
+_OOXML_MARKERS = {
+    "word/document.xml": FileKind.DOCX,
+    "xl/workbook.xml": FileKind.XLSX,
+    "ppt/presentation.xml": FileKind.PPTX,
+}
+
+_EMAIL_HEADERS = (b"from:", b"to:", b"subject:", b"received:", b"message-id:", b"mime-version:")
+
+
+def _signatures(head: bytes) -> set[FileKind]:
+    found: set[FileKind] = set()
+    if head.startswith(b"%PDF-") or b"%PDF-" in head[:1024]:
+        found.add(FileKind.PDF)
+    if head.startswith(b"\xff\xd8\xff"):
+        found.add(FileKind.JPEG)
+    if head.startswith(b"\x89PNG\r\n\x1a\n"):
+        found.add(FileKind.PNG)
+    if head.startswith(b"PK\x03\x04"):
+        found.add(FileKind.UNKNOWN)  # a zip; resolved below
+    return found
+
+
+def _ooxml_kind(data: bytes) -> FileKind | None:
+    try:
+        with zipfile.ZipFile(BytesIO(data)) as zf:
+            names = set(zf.namelist())
+    except zipfile.BadZipFile:
+        return None
+    for marker, kind in _OOXML_MARKERS.items():
+        if marker in names:
+            return kind
+    return None
+
+
+def _looks_like_text(data: bytes) -> bool:
+    sample = data[:8192]
+    if b"\x00" in sample:
+        return False
+    try:
+        sample.decode("utf-8")
+    except UnicodeDecodeError:
+        return False
+    return True
+
+
+def sniff(data: bytes) -> FileKind:
+    """Return the file kind or raise ``UnsupportedFile``."""
+    if not data:
+        raise UnsupportedFile("empty file")
+    head = data[:2048]
+    sigs = _signatures(head)
+
+    # A PDF header that is not at offset 0 alongside another signature is a
+    # classic polyglot. PDF readers tolerate leading junk; we do not.
+    if FileKind.PDF in sigs and not head.startswith(b"%PDF-"):
+        raise UnsupportedFile("polyglot or malformed PDF: header not at start of file")
+    if len(sigs - {FileKind.UNKNOWN}) > 1:
+        raise UnsupportedFile("polyglot file: matches more than one format")
+
+    if FileKind.UNKNOWN in sigs:
+        kind = _ooxml_kind(data)
+        if kind is None:
+            raise UnsupportedFile("zip archive that is not a Word, Excel or PowerPoint file")
+        if b"%PDF-" in data[:4096]:
+            raise UnsupportedFile("polyglot file: zip with an embedded PDF header")
+        return kind
+
+    if sigs:
+        return next(iter(sigs))
+
+    if _looks_like_text(data):
+        lowered = data[:4096].lower()
+        header_hits = sum(1 for h in _EMAIL_HEADERS if lowered.startswith(h) or b"\n" + h in lowered)
+        if header_hits >= 2:
+            return FileKind.EML
+        if _looks_like_csv(data):
+            return FileKind.CSV
+        return FileKind.TEXT
+
+    raise UnsupportedFile("unrecognised binary format")
+
+
+def _looks_like_csv(data: bytes) -> bool:
+    lines = [ln for ln in data[:8192].splitlines() if ln.strip()][:20]
+    if len(lines) < 2:
+        return False
+    counts = {ln.count(b",") for ln in lines}
+    # Every sampled row has the same, non-zero number of commas.
+    return len(counts) == 1 and next(iter(counts)) >= 1
