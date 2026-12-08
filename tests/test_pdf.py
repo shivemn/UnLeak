@@ -1,0 +1,74 @@
+import fitz
+import pytest
+
+import corpus
+from unleak import pipeline
+from unleak.core.contracts import FindingType, Severity
+from unleak.formats.pdf.adapter import fix_pdf
+
+
+def _types(report):
+    return {f.type for f in report.findings if f.severity not in (Severity.INFO, Severity.LOW)}
+
+
+@pytest.mark.parametrize("builder,expected", [
+    (corpus.overlay_pdf, FindingType.TEXT_UNDER_OVERLAY),
+    (corpus.square_annot_pdf, FindingType.TEXT_UNDER_OVERLAY),
+    (corpus.unapplied_redaction_pdf, FindingType.ANNOTATION),
+    (corpus.hidden_text_pdf, FindingType.HIDDEN_TEXT),
+    (corpus.revision_pdf, FindingType.PREVIOUS_REVISION),
+    (corpus.image_under_box_pdf, FindingType.IMAGE_UNDER_OVERLAY),
+])
+def test_audit_catches_planted_leak(builder, expected):
+    report = pipeline.audit(builder().data)
+    assert expected in _types(report), [(f.type, f.severity) for f in report.findings]
+    assert not report.clean
+
+
+def test_audit_catches_document_extras():
+    types = _types(pipeline.audit(corpus.extras_pdf().data))
+    assert {FindingType.COMMENT, FindingType.FORM_FIELD, FindingType.ATTACHMENT,
+            FindingType.JAVASCRIPT, FindingType.METADATA} <= types
+
+
+def test_visible_data_is_informational_but_properties_are_reported():
+    report = pipeline.audit(corpus.clean_pdf().data)
+    assert _types(report) == {FindingType.METADATA}  # sample sets author and title
+
+
+def test_redacted_output_audits_clean():
+    assert pipeline.audit(pipeline.remove(corpus.clean_pdf().data).output).clean
+
+
+@pytest.mark.parametrize("name", ["overlay_pdf", "square_annot_pdf", "unapplied_redaction_pdf",
+                                  "hidden_text_pdf", "revision_pdf", "extras_pdf",
+                                  "image_under_box_pdf"])
+def test_fix_leaves_no_leaks(name):
+    fixed = fix_pdf(getattr(corpus, name)().data)
+    report = pipeline.audit(fixed)
+    assert report.clean, [(f.type, f.detail) for f in report.findings if f.severity.value not in ("info", "low")]
+
+
+def test_remove_takes_every_value_out_of_the_bytes():
+    sample = corpus.clean_pdf()
+    result = pipeline.remove(sample.data)
+    assert result.verify.clean
+    doc = fitz.open(stream=result.output, filetype="pdf")
+    text = "".join(p.get_text() for p in doc)
+    raw = result.output
+    for secret in sample.secrets:
+        assert secret not in text
+        assert secret.encode() not in raw
+    assert not any(v for v in doc.metadata.values() if v and v not in ("PDF 1.7", "PDF 1.4"))
+
+
+def test_partial_aadhaar_keeps_last_four():
+    from unleak.core.planner import build_plan
+
+    sample = corpus.clean_pdf()
+    outcome = pipeline.detect(sample.data)
+    plan = build_plan(outcome.kind, outcome.detections, partial_aadhaar=True)
+    out, _, _ = pipeline.apply_and_verify(sample.data, outcome.kind, plan, outcome.secrets)
+    text = "".join(p.get_text() for p in fitz.open(stream=out, filetype="pdf"))
+    assert "XXXX XXXX " + corpus.AADHAAR[-4:] in text
+    assert corpus.AADHAAR not in text
