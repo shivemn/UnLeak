@@ -1,0 +1,34 @@
+"""Service configuration, read from environment variables (UNLEAK_*)."""
+
+from __future__ import annotations
+
+import os
+import secrets
+from dataclasses import dataclass, field
+
+
+def _env(name: str, default: str) -> str:
+    return os.environ.get(f"UNLEAK_{name}", default)
+
+
+@dataclass(frozen=True)
+class Settings:
+    database_url: str = field(default_factory=lambda: _env("DATABASE_URL", "sqlite:///./unleak.db"))
+    redis_url: str = field(default_factory=lambda: _env("REDIS_URL", "redis://localhost:6379/0"))
+    # "inline" runs stages in-process (development, tests, CLI server);
+    # "streams" dispatches them to worker pools over Redis Streams.
+    execution: str = field(default_factory=lambda: _env("EXECUTION", "inline"))
+    scratch_root: str = field(default_factory=lambda: _env("SCRATCH_ROOT", "./scratch"))
+    use_fscrypt: bool = field(default_factory=lambda: _env("FSCRYPT", "0") == "1")
+    # Signing key for download links. Random per process unless set, which is
+    # fine for one gateway; set it explicitly when several gateways share links.
+    token_key: str = field(default_factory=lambda: _env("TOKEN_KEY", secrets.token_hex(32)))
+    rate_salt: str = field(default_factory=lambda: _env("RATE_SALT", secrets.token_hex(16)))
+    max_upload_mb: int = field(default_factory=lambda: int(_env("MAX_UPLOAD_MB", "100")))
+    fast_budget_s: float = field(default_factory=lambda: float(_env("FAST_BUDGET_S", "1.5")))
+    ready_ttl_s: int = field(default_factory=lambda: int(_env("READY_TTL_S", "900")))
+    review_ttl_s: int = field(default_factory=lambda: int(_env("REVIEW_TTL_S", "1800")))
+    requests_per_minute: int = field(default_factory=lambda: int(_env("RATE_PER_MINUTE", "30")))
+    max_attempts: int = field(default_factory=lambda: int(_env("MAX_ATTEMPTS", "3")))
+    sandbox_memory_mb: int = field(default_factory=lambda: int(_env("SANDBOX_MEMORY_MB", "1536")))
+    sandbox_cpu_s: int = field(default_factory=lambda: int(_env("SANDBOX_CPU_S", "120")))
