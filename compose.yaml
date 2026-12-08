@@ -1,0 +1,77 @@
+# Single-host deployment: gateway, workers, Postgres, Valkey and Caddy.
+# Scratch is a tmpfs volume shared by the API and workers, so file bytes stay
+# in RAM. Turn swap off on the host (swapoff -a) so they never reach disk.
+name: unleak
+
+x-app: &app
+  build: .
+  image: unleak:latest
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  environment:
+    UNLEAK_DATABASE_URL: postgresql+psycopg://unleak:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/unleak
+    UNLEAK_REDIS_URL: redis://valkey:6379/0
+    UNLEAK_EXECUTION: streams
+    UNLEAK_TOKEN_KEY: ${UNLEAK_TOKEN_KEY:?set UNLEAK_TOKEN_KEY}
+    UNLEAK_RATE_SALT: ${UNLEAK_RATE_SALT:?set UNLEAK_RATE_SALT}
+  volumes:
+    - scratch:/scratch
+  tmpfs:
+    - /tmp:size=64m,mode=1777
+  depends_on:
+    postgres: {condition: service_healthy}
+    valkey: {condition: service_started}
+
+services:
+  api:
+    <<: *app
+    command: ["unleak", "serve", "--host", "0.0.0.0", "--port", "8000"]
+    cpus: 1.0
+    mem_limit: 1g
+
+  worker:
+    <<: *app
+    command: ["unleak", "worker"]
+    deploy:
+      replicas: 1   # 2 OCPU / 12 GB: one worker beside the API; raise on bigger hosts
+    cpus: 1.0
+    mem_limit: 4g
+
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: unleak
+      POSTGRES_DB: unleak
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U unleak"]
+      interval: 5s
+      retries: 10
+
+  valkey:
+    image: valkey/valkey:8-alpine
+    restart: unless-stopped
+    # Only job references pass through here, never file bytes; no persistence needed.
+    command: ["valkey-server", "--save", "", "--appendonly", "no", "--maxmemory", "128mb"]
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    environment:
+      UNLEAK_DOMAIN: ${UNLEAK_DOMAIN:-localhost}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+    depends_on: [api]
+
+volumes:
+  scratch:
+    driver: local
+    driver_opts: {type: tmpfs, device: tmpfs, o: "size=2g,mode=0700,uid=10001"}
+  pgdata:
+  caddy_data:
