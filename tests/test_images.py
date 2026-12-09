@@ -14,10 +14,10 @@ pytest.importorskip("jpeglib")
 pytest.importorskip("rapidocr_onnxruntime")
 pytest.importorskip("skimage")
 
-import corpus_images as ci  # noqa: E402
-from corpus import AADHAAR  # noqa: E402
 from PIL import Image  # noqa: E402
 
+import corpus_images as ci  # noqa: E402
+from corpus import AADHAAR  # noqa: E402
 from unleak import pipeline  # noqa: E402
 from unleak.core.contracts import (  # noqa: E402
     Box,

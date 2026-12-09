@@ -8,8 +8,9 @@ from __future__ import annotations
 import io
 
 import numpy as np
-from corpus import AADHAAR, EMAIL, PAN, PHONE, UPI, Sample
 from PIL import Image, ImageDraw, ImageFont
+
+from corpus import AADHAAR, EMAIL, PAN, PHONE, UPI, Sample
 
 FONT = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
 

@@ -3,9 +3,9 @@ import zipfile
 from email import policy
 from email.parser import BytesParser
 
-import corpus
 import pytest
 
+import corpus
 from unleak import pipeline
 
 
