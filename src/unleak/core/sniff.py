@@ -22,6 +22,8 @@ _OOXML_MARKERS = {
     "ppt/presentation.xml": FileKind.PPTX,
 }
 
+_HEIF_BRANDS = {b"heic", b"heix", b"heim", b"heis", b"hevc", b"hevx", b"mif1", b"msf1"}
+
 _EMAIL_HEADERS = (b"from:", b"to:", b"subject:", b"received:", b"message-id:", b"mime-version:")
 
 
@@ -33,6 +35,12 @@ def _signatures(head: bytes) -> set[FileKind]:
         found.add(FileKind.JPEG)
     if head.startswith(b"\x89PNG\r\n\x1a\n"):
         found.add(FileKind.PNG)
+    if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+        found.add(FileKind.WEBP)
+    if head[:4] in (b"II*\x00", b"MM\x00*"):
+        found.add(FileKind.TIFF)
+    if head[4:8] == b"ftyp" and head[8:12] in _HEIF_BRANDS:
+        found.add(FileKind.HEIC)
     if head.startswith(b"PK\x03\x04"):
         found.add(FileKind.UNKNOWN)  # a zip; resolved below
     return found

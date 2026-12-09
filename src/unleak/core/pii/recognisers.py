@@ -157,6 +157,17 @@ RECOGNISERS: tuple[Recogniser, ...] = (
         context=("vehicle", "registration", "reg no", "car", "bike", "number plate"),
     ),
     Recogniser(
+        # One-time passwords: only with a nearby keyword, or every number would match.
+        name="otp",
+        entity=EntityType.OTP,
+        pattern=re.compile(_B + r"\d{4,8}" + _E),
+        base=0.2,
+        strict=False,
+        context=("otp", "one time", "one-time", "verification code", "passcode", "code is",
+                 "your code", "security code"),
+        context_boost=0.55,
+    ),
+    Recogniser(
         name="passport",
         entity=EntityType.PASSPORT,
         pattern=re.compile(_B + r"[A-PR-WY][1-9]\d{6}" + _E),

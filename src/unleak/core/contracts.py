@@ -32,6 +32,9 @@ class FileKind(str, Enum):
     EML = "eml"
     JPEG = "jpeg"
     PNG = "png"
+    WEBP = "webp"
+    TIFF = "tiff"
+    HEIC = "heic"
     UNKNOWN = "unknown"
 
 
@@ -51,7 +54,18 @@ class EntityType(str, Enum):
     PERSON = "person"
     ADDRESS = "address"
     ORGANISATION = "organisation"
+    OTP = "otp"
+    # Visual entities, found by detectors rather than text recognisers.
+    FACE = "face"
+    PLATE = "plate"
+    QR_CODE = "qr_code"
+    AVATAR = "avatar"
+    SIGNATURE = "signature"
+    STATUS_BAR = "status_bar"
     CUSTOM = "custom"
+
+
+IMAGE_KINDS = frozenset({"jpeg", "png", "webp", "tiff", "heic"})
 
 
 class _Model(BaseModel):
@@ -59,7 +73,8 @@ class _Model(BaseModel):
 
 
 class Box(_Model):
-    """Axis-aligned rectangle in the page's own units (PDF points)."""
+    """Axis-aligned rectangle in the part's own units: PDF points, or pixels of the
+    image as stored (before any EXIF rotation) for images."""
 
     x0: float
     y0: float
@@ -121,6 +136,14 @@ class EditAction(str, Enum):
     MASK_PARTIAL = "mask_partial"  # keep some characters (Aadhaar last four)
     REMOVE_METADATA = "remove_metadata"
     REMOVE_OBJECT = "remove_object"  # annotations, attachments, scripts
+    STAMP = "stamp"  # visible purpose stamp drawn over an area (ID copy mode)
+
+
+class RedactStyle(str, Enum):
+    # Solid fill is the default: blur and pixelation can be reversed by
+    # neural networks (McPherson, Shokri and Shmatikov, 2016).
+    FILL = "fill"
+    BLUR = "blur"  # only offered for faces and backgrounds
 
 
 class Edit(_Model):
@@ -128,6 +151,7 @@ class Edit(_Model):
     location: Location
     entity: EntityType | None = None
     replacement: str | None = None
+    style: RedactStyle = RedactStyle.FILL
     reason: str = ""
 
 
@@ -204,10 +228,22 @@ class JobMode(str, Enum):
     REVIEW = "review"
 
 
+class ImageMode(str, Enum):
+    AUTO = "auto"  # decided per image from its content
+    PHOTO = "photo"
+    SCREENSHOT = "screenshot"
+    ID_COPY = "id_copy"
+
+
 class JobOptions(_Model):
     mode: JobMode = JobMode.AUTO
     entities: tuple[EntityType, ...] | None = None  # None = default policy
     use_ner: bool = False
+    partial_aadhaar: bool = False
+    image_mode: ImageMode = ImageMode.AUTO
+    blur_faces: bool = False
+    # ID copy mode: recipient and purpose stamped across the card, e.g. "HDFC Bank KYC".
+    stamp: str | None = Field(default=None, max_length=80)
 
 
 class TaskMessage(_Model):
