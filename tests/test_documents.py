@@ -3,9 +3,9 @@ import zipfile
 from email import policy
 from email.parser import BytesParser
 
+import corpus
 import pytest
 
-import corpus
 from unleak import pipeline
 
 
@@ -85,3 +85,16 @@ def test_email_headers_bodies_and_attachments():
     assert "removed-by-unleak" in names  # the binary attachment Unleak cannot check
     pdf = next(p for p in msg.walk() if p.get_content_type() == "application/pdf")
     assert pipeline.audit_with(pdf.get_payload(decode=True), sample.secrets).clean
+
+
+def test_mime_boundary_is_not_mistaken_for_a_card_number():
+    from email.message import EmailMessage
+
+    msg = EmailMessage()
+    msg["From"] = "a@example.org"
+    msg["Subject"] = "hello"
+    msg.set_content("nothing personal here")
+    msg.add_attachment(b"plain", maintype="text", subtype="plain", filename="a.txt")
+    msg.set_boundary("4111111111111111")  # passes the card checksum
+    result = pipeline.remove(msg.as_bytes())
+    assert result.verify.clean

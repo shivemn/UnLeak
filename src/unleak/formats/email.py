@@ -32,6 +32,10 @@ _DROP_HEADERS = ("Received", "X-Originating-IP", "X-Sender-IP", "Return-Path", "
                  "User-Agent", "DKIM-Signature", "ARC-Seal", "ARC-Message-Signature",
                  "ARC-Authentication-Results", "Authentication-Results")
 _SAFE_ADDRESS = "redacted@redacted.invalid"
+# Machine-generated structure. A MIME boundary is a long random digit run that can
+# pass a card checksum by chance, so these headers are not scanned for personal data.
+_STRUCTURE_HEADERS = {"content-type", "content-transfer-encoding", "mime-version", "message-id",
+                      "in-reply-to", "references", "date"}
 
 
 def _parse(data: bytes) -> EmailMessage:
@@ -135,7 +139,7 @@ class EmailAdapter:
 
         msg = _parse(data)
         findings: list[Finding] = []
-        headers = "\n".join(f"{k}: {v}" for k, v in msg.items())
+        headers = "\n".join(f"{k}: {v}" for k, v in msg.items() if k.lower() not in _STRUCTURE_HEADERS)
         safe = headers.replace(_SAFE_ADDRESS, " " * len(_SAFE_ADDRESS))
         findings += text_findings(safe, "headers", secrets)
         for name in _DROP_HEADERS:
