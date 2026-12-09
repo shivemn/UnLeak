@@ -35,6 +35,21 @@ server = [
   "sqlalchemy>=2.0",
   "psycopg[binary]>=3.2",
   "redis>=5.0",
+  "unleak[image]",
+]
+# Photos, screenshots and ID copies. jpeglib has no ARM64 wheel and builds from
+# source there (needs a C compiler).
+image = [
+  "numpy>=1.26",
+  "scipy>=1.11",
+  "opencv-python-headless>=4.9",
+  "onnxruntime>=1.17",
+  "rapidocr-onnxruntime>=1.2.3",
+  "open-image-models>=0.6",
+  "jpeglib>=1.0.2",
+  "tifffile>=2024.1",
+  "pillow>=10.1",
+  "pillow-heif>=0.16",
 ]
 ner = ["gliner>=0.2"]
 dev = [
@@ -42,6 +57,7 @@ dev = [
   "hypothesis>=6.100",
   "httpx>=0.27",
   "fakeredis>=2.23",
+  "scikit-image>=0.22",  # the public-domain astronaut photo used by face tests
   "ruff>=0.5",
   "mypy>=1.10",
   "unleak[server]",
