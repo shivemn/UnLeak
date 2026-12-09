@@ -110,8 +110,8 @@ class JobService:
             plan = plan.model_copy(update={"edits": tuple(
                 e for e in plan.edits if _loc_key(e.location) not in drop)})
             self.scratch.write(job_id, "plan.json", plan.model_dump_json().encode())
-            self.scratch.write_json(job_id, "kept.json",
-                                    [dets[i]["preview"] for i in keep_set if 0 <= i < len(dets)])
+            self.scratch.write_json(job_id, "kept.json", sorted(pipeline.kept_tokens(
+                [outcome.detections[i] for i in keep_set if 0 <= i < min(len(dets), len(outcome.detections))])))
         self._start_apply(job_id)
 
     def _start_apply(self, job_id: str) -> None:
@@ -126,6 +126,7 @@ class JobService:
         kept = frozenset(self.scratch.read_json(job_id, "kept.json")
                          if self.scratch.has(job_id, "kept.json") else [])
         outcome = pipeline.detect(data, options)  # re-derive secrets in memory
+        kept = kept | outcome.kept
         planned = {_loc_key(e.location) for e in plan.edits}
         secrets = [s for d, s in zip(outcome.detections, outcome.secrets, strict=True)
                    if _loc_key(d.location) in planned]

@@ -22,8 +22,8 @@ from fastapi.responses import JSONResponse, PlainTextResponse, Response
 from pydantic import BaseModel
 
 from unleak import pipeline
-from unleak.core.contracts import FileKind, JobMode, JobOptions
-from unleak.core.sniff import UnsupportedFile
+from unleak.core.contracts import FileKind, ImageMode, JobMode, JobOptions
+from unleak.core.sniff import UnsupportedFile, sniff
 from unleak.service.app_state import build_service
 from unleak.service.jobs import JobError, JobService
 from unleak.service.security import BadToken, RateLimiter, check_token, ip_key, sign_token
@@ -38,9 +38,15 @@ MEDIA = {
     FileKind.TEXT: "text/plain",
     FileKind.CSV: "text/csv",
     FileKind.EML: "message/rfc822",
+    FileKind.JPEG: "image/jpeg",
+    FileKind.PNG: "image/png",
+    FileKind.WEBP: "image/webp",
+    FileKind.TIFF: "image/tiff",
+    FileKind.HEIC: "image/heic",
 }
 EXT = {FileKind.PDF: "pdf", FileKind.DOCX: "docx", FileKind.XLSX: "xlsx", FileKind.PPTX: "pptx",
-       FileKind.TEXT: "txt", FileKind.CSV: "csv", FileKind.EML: "eml"}
+       FileKind.TEXT: "txt", FileKind.CSV: "csv", FileKind.EML: "eml", FileKind.JPEG: "jpg",
+       FileKind.PNG: "png", FileKind.WEBP: "webp", FileKind.TIFF: "tif", FileKind.HEIC: "heic"}
 
 
 class Approval(BaseModel):
@@ -96,12 +102,23 @@ def create_app(settings: Settings | None = None, service: JobService | None = No
             raise HTTPException(404, "no such job")
         return job
 
+    def _options(mode: JobMode, image_mode: ImageMode, blur_faces: bool, partial_aadhaar: bool,
+                 stamp: str | None) -> JobOptions:
+        try:
+            return JobOptions(mode=mode, image_mode=image_mode, blur_faces=blur_faces,
+                              partial_aadhaar=partial_aadhaar, stamp=stamp or None)
+        except ValueError as exc:
+            raise HTTPException(422, "invalid options") from exc
+
     @app.post("/v1/quick")
-    async def quick(file: UploadFile = File(...)):
+    async def quick(file: UploadFile = File(...), image_mode: ImageMode = Form(ImageMode.AUTO),
+                    blur_faces: bool = Form(False), partial_aadhaar: bool = Form(False),
+                    stamp: str | None = Form(None)):
+        options = _options(JobMode.AUTO, image_mode, blur_faces, partial_aadhaar, stamp)
         data = await _read(file)
         t0 = time.perf_counter()
         try:
-            result = pipeline.remove(data)
+            result = pipeline.remove(data, options)
         except UnsupportedFile as exc:
             raise HTTPException(415, str(exc)) from exc
         except pipeline.LeakRemains as exc:
@@ -111,8 +128,9 @@ def create_app(settings: Settings | None = None, service: JobService | None = No
         finally:
             del data
         metrics[f"quick_{result.kind.value}"] += 1
-        return Response(result.output, media_type=MEDIA[result.kind], headers={
-            "Content-Disposition": f'attachment; filename="redacted.{EXT[result.kind]}"',
+        out_kind = sniff(result.output)  # HEIC comes back as PNG
+        return Response(result.output, media_type=MEDIA[out_kind], headers={
+            "Content-Disposition": f'attachment; filename="redacted.{EXT[out_kind]}"',
             "X-Unleak-Edits": str(len(result.plan.edits)),
             "X-Unleak-Leaks": str(result.verify.leak_count),
             "X-Unleak-Sha256": result.sha256,
@@ -120,10 +138,13 @@ def create_app(settings: Settings | None = None, service: JobService | None = No
         })
 
     @app.post("/v1/jobs", status_code=202)
-    async def create_job(file: UploadFile = File(...), mode: JobMode = Form(JobMode.AUTO)):
+    async def create_job(file: UploadFile = File(...), mode: JobMode = Form(JobMode.AUTO),
+                         image_mode: ImageMode = Form(ImageMode.AUTO), blur_faces: bool = Form(False),
+                         partial_aadhaar: bool = Form(False), stamp: str | None = Form(None)):
+        options = _options(mode, image_mode, blur_faces, partial_aadhaar, stamp)
         data = await _read(file)
         try:
-            job_id = service.submit(data, JobOptions(mode=mode))
+            job_id = service.submit(data, options)
         except JobError as exc:
             raise HTTPException(415, str(exc)) from exc
         metrics["jobs"] += 1
@@ -177,7 +198,7 @@ def create_app(settings: Settings | None = None, service: JobService | None = No
         if job.state != State.READY.value:
             raise HTTPException(409, f"job is {job.state}")
         data = service.scratch.read(job.id, "output.bin")
-        kind = FileKind(job.kind)
+        kind = sniff(data)
         service.delivered(job.id)  # one download, then the bytes are gone
         metrics["delivered"] += 1
         return Response(data, media_type=MEDIA[kind], headers={

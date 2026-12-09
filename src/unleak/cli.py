@@ -9,9 +9,8 @@ from pathlib import Path
 import typer
 
 from unleak import pipeline
-from unleak.core.contracts import EntityType, FileKind, JobOptions, Severity
-from unleak.core.planner import build_plan
-from unleak.core.sniff import UnsupportedFile
+from unleak.core.contracts import EntityType, FileKind, ImageMode, JobOptions, Severity
+from unleak.core.sniff import UnsupportedFile, sniff
 
 app = typer.Typer(add_completion=False, no_args_is_help=True,
                   help="Find and remove personal data from documents. Files never leave this machine.")
@@ -36,6 +35,9 @@ def _print_findings(report, show_low: bool = False) -> None:
         typer.echo(f"  {f.severity.value:<8} {f.type.value:<20} {f.location.part:<28} {f.detail}{preview}")
 
 
+_SUFFIX = {FileKind.PNG: ".png"}
+
+
 @app.command()
 def redact(
     file: Path,
@@ -43,34 +45,43 @@ def redact(
     review: bool = typer.Option(False, help="Confirm each detection before redacting."),
     partial_aadhaar: bool = typer.Option(False, help="Keep the last 4 Aadhaar digits (masked Aadhaar)."),
     only: list[EntityType] = typer.Option(None, help="Only these entity types."),
+    image_mode: ImageMode = typer.Option(ImageMode.AUTO, "--mode", help="Images: photo, screenshot or id_copy."),
+    stamp: str = typer.Option(None, help="ID copy mode: recipient and purpose, e.g. 'HDFC Bank KYC'."),
+    blur_faces: bool = typer.Option(False, help="Blur faces instead of filling them (photos only)."),
     as_json: bool = typer.Option(False, "--json", help="Print a JSON summary."),
 ):
     """Redact personal data from FILE and verify the result."""
     data = _read(file)
-    options = JobOptions(entities=tuple(only) if only else None)
+    options = JobOptions(entities=tuple(only) if only else None, partial_aadhaar=partial_aadhaar,
+                         image_mode=image_mode, stamp=stamp, blur_faces=blur_faces)
     try:
         outcome = pipeline.detect(data, options)
-    except UnsupportedFile as exc:
+    except (UnsupportedFile, LookupError) as exc:
         _fail(str(exc))
     detections = outcome.detections
+    declined = []
     if review and detections:
-        kept = []
         for d in detections:
-            if not typer.confirm(f"Redact {d.entity.value} {d.preview} ({d.location.part})?", default=True):
-                kept.append(d)
-        detections = [d for d in detections if d not in kept]
-    plan = build_plan(outcome.kind, detections, entities=options.entities,
-                      partial_aadhaar=partial_aadhaar)
-    keep_ids = {id(d) for d in detections}
-    secrets = [s for d, s in zip(outcome.detections, outcome.secrets, strict=True) if id(d) in keep_ids]
-    kept_previews = frozenset(d.preview for d in outcome.detections if id(d) not in keep_ids)
+            where = d.location.part if d.location.box is None else f"{d.location.part} near " \
+                f"({d.location.box.x0:.0f}, {d.location.box.y0:.0f})"
+            if not typer.confirm(f"Redact {d.entity.value} {d.preview} ({where})?", default=True):
+                declined.append(d)
+    drop = {(d.location.part, d.location.start, d.location.end, d.location.box) for d in declined}
+    plan = outcome.plan.model_copy(update={"edits": tuple(
+        e for e in outcome.plan.edits
+        if (e.location.part, e.location.start, e.location.end, e.location.box) not in drop)})
+    declined_ids = {id(d) for d in declined}
+    secrets = [s for d, s in zip(outcome.detections, outcome.secrets, strict=True) if id(d) not in declined_ids]
+    kept = pipeline.kept_tokens(declined) | outcome.kept
     try:
-        out, final_plan, report = pipeline.apply_and_verify(data, outcome.kind, plan, secrets, kept_previews)
+        out, final_plan, report = pipeline.apply_and_verify(data, outcome.kind, plan, secrets, kept)
     except pipeline.LeakRemains as exc:
         typer.secho("Verification still found leaks; nothing was written.", fg=typer.colors.RED, err=True)
         _print_findings(exc.report)
         raise typer.Exit(1) from None
-    target = output or file.with_name(f"{file.stem}.redacted{file.suffix}")
+    out_kind = sniff(out)
+    suffix = _SUFFIX.get(out_kind, file.suffix) if out_kind is not outcome.kind else file.suffix
+    target = output or file.with_name(f"{file.stem}.redacted{suffix}")
     target.write_bytes(out)
     if as_json:
         typer.echo(json.dumps({"output": str(target), "kind": outcome.kind.value,
@@ -79,7 +90,19 @@ def redact(
         return
     typer.secho(f"{len(final_plan.edits)} redaction(s), verified clean -> {target}", fg=typer.colors.GREEN)
     for d in detections:
-        typer.echo(f"  {d.entity.value:<10} {d.preview:<24} {d.location.part}")
+        if d not in declined:
+            typer.echo(f"  {d.entity.value:<10} {d.preview:<24} {d.location.part}")
+    for note in outcome.notes:
+        typer.echo(f"  ({note})")
+
+
+@app.command()
+def models():
+    """Download and verify the image models (faces, number plates)."""
+    from unleak.formats.image.models import MODELS, fetch_all
+
+    for key, path in fetch_all().items():
+        typer.echo(f"  {key:<8} {MODELS[key].licence:<40} {path}")
 
 
 @app.command()
