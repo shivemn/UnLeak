@@ -22,26 +22,52 @@ you download the result or when the job expires.
 | PowerPoint (.pptx) | Slides, speaker notes, comments | Same as Word |
 | Text and CSV | Encoding, byte-order mark and line endings kept | Values still present |
 | Email (.eml) | Headers, every body part, attachments (recursively); routing headers dropped; attachments it cannot check are removed | Every part and attachment |
+| Images (JPEG, PNG, WebP, TIFF, HEIC) | Faces, number plates, QR codes and any text the recognisers below find (read with OCR); screenshot and ID copy modes; GPS, camera details, XMP and thumbnails removed | Text, faces, plates and QR codes still visible; GPS, serial numbers, EXIF thumbnails, XMP, hidden colour under transparent pixels |
 
 Indian identifiers are first class: Aadhaar (Verhoeff check), Aadhaar VID, PAN
 (holder type), GSTIN (mod-36 check), IFSC, UPI IDs, vehicle numbers, passport and
-voter ID, plus cards (Luhn), phone numbers and email addresses. Masked Aadhaar
-(`XXXX XXXX 1234`) is supported.
+voter ID, plus cards (Luhn), phone numbers, email addresses and one-time passwords.
+Masked Aadhaar (`XXXX XXXX 1234`) is supported.
 
-Not yet: scanned documents and photos (OCR and image redaction), video and audio,
-and the image protection that makes AI editors refuse a photo. These are the next
-phases of the plan.
+Not yet: scanned PDFs, video and audio, invisible per-recipient marks, and the
+image protection that makes AI editors refuse a photo. These are the next phases.
+
+### Images
+
+- **Nothing else changes.** JPEGs are edited block by block: only the 8x8 DCT blocks
+  of the MCUs a redaction touches are recomputed, with the file's own quantisation
+  tables, and every other block is copied bit for bit. PNG, TIFF and WebP are
+  written losslessly, 16-bit stays 16-bit, and resolution never changes. HEIC is
+  returned as PNG, because re-encoding HEIC would alter pixels nobody redacted.
+- **Solid fill by default.** Blur and pixelation can be reversed by neural networks
+  (McPherson, Shokri and Shmatikov, 2016), so text and numbers are always filled.
+  `--blur-faces` blurs faces instead; nothing else can be blurred.
+- **Orientation-aware.** Detection runs on the image as you see it, redactions are
+  mapped back to how it is stored, and the EXIF orientation and colour profile are
+  the only metadata kept.
+- **Screenshot mode** (picked automatically) removes the status bar, the contact
+  name and avatar in chat headers, OTPs, UPI IDs, phone numbers and emails.
+- **ID copy mode** (`--mode id_copy --stamp "HDFC Bank KYC"`) masks Aadhaar to its
+  last four digits, covers the Aadhaar QR code (it holds the holder's details and
+  photo), keeps the photo, and stamps the photo and number with the recipient,
+  purpose and date so the copy cannot be reused elsewhere. Auto mode never does
+  this: an ID found by chance is redacted completely, face included.
+- **Detect small, edit big.** Detectors see a copy at most 1280 px on its long side
+  and run in parallel; the edit happens at full resolution.
 
 ## Quick start
 
 ```bash
-pip install -e ".[server,dev]"
+pip install -e ".[server,dev]"   # [image] comes with [server]
 
 unleak redact statement.pdf              # writes statement.redacted.pdf, verified
 unleak redact notes.docx --review        # confirm each item first
 unleak redact kyc.pdf --partial-aadhaar  # keep the last four Aadhaar digits
 unleak verify someone-elses.pdf          # exit code 1 if anything leaks
 unleak verify someone-elses.pdf --fix    # repair a PDF's hidden leaks
+unleak redact holiday.jpg                # faces, plates, signs, GPS
+unleak redact aadhaar.jpg --mode id_copy --stamp "HDFC Bank KYC"
+unleak models                            # fetch the face and plate models once
 unleak serve                             # HTTP API on 127.0.0.1:8000
 ```
 
@@ -117,6 +143,17 @@ client -> Caddy (TLS, size limits, no access logs)
 | DELETE | `/v1/jobs/{id}` | Destroy now |
 | POST | `/v1/verify` | Check a file redacted elsewhere |
 
+## Models
+
+| Model | Used for | Licence |
+| --- | --- | --- |
+| YuNet (OpenCV Zoo) | Faces | MIT |
+| open-image-models YOLOv9-t 640 | Number plates (stopgap) | MIT; YOLOv9 lineage GPL-3.0 |
+| PP-OCRv3 via RapidOCR | Text in images | Apache-2.0 |
+
+Downloaded once by `unleak models`, pinned by SHA-256, and baked into the
+container image at build time, so nothing is fetched while a job runs.
+
 ## Deploying
 
 ```bash
@@ -141,6 +178,16 @@ contain valid-looking but invented identifiers. Never add real documents to the
 repository.
 
 ## Known limits
+
+- Images: number plates use a stopgap open model (open-image-models, YOLOv9 tiny).
+  The fine-tuned RF-DETR detector for plates, ID cards, screens, avatars and
+  signatures is not trained yet, so screenshot avatars are found with circle
+  detection and signatures are not detected.
+- Images: text much smaller than about 1/100 of the image's long side can be
+  missed by OCR at 1280 px. Review mode shows what was found before anything is
+  applied.
+- Images: CMYK JPEGs are re-encoded at quality 95 (noted in the quality report);
+  multi-page TIFFs are refused.
 
 - PDFs: the width of a redaction box can hint at the length of what was removed.
   Unleak reports this as a low-severity finding; it does not re-typeset lines.
