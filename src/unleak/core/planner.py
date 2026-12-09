@@ -16,6 +16,7 @@ from unleak.core.contracts import (
     FileKind,
     Location,
     Plan,
+    RedactStyle,
 )
 
 DEFAULT_ENTITIES: frozenset[EntityType] = frozenset(EntityType) - {EntityType.CUSTOM}
@@ -39,6 +40,7 @@ def build_plan(
     min_confidence: float = 0.5,
     partial_aadhaar: bool = False,
     strip_metadata: bool = True,
+    blur_faces: bool = False,
 ) -> Plan:
     allowed = frozenset(entities) if entities is not None else DEFAULT_ENTITIES
     edits: list[Edit] = []
@@ -55,8 +57,9 @@ def build_plan(
                               entity=det.entity, replacement=masked_aadhaar(det.preview),
                               reason="aadhaar shown as last four digits"))
         else:
+            style = RedactStyle.BLUR if blur_faces and det.entity is EntityType.FACE else RedactStyle.FILL
             edits.append(Edit(action=EditAction.REDACT, location=det.location,
-                              entity=det.entity, replacement=REDACTED_TOKEN,
+                              entity=det.entity, replacement=REDACTED_TOKEN, style=style,
                               reason=f"{det.entity.value} ({det.detector})"))
     edits.sort(key=lambda e: _sort_key(e.location))
     return Plan(kind=kind, edits=tuple(edits), strip_metadata=strip_metadata)

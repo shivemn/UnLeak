@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Protocol
 
-from unleak.core.contracts import Detection, FileKind, JobOptions, Plan, VerifyReport
+from unleak.core.contracts import Detection, Edit, FileKind, JobOptions, Plan, VerifyReport
 
 
 @dataclass
@@ -14,6 +14,12 @@ class DetectResult:
     # Raw sensitive values, kept only in memory for the life of one job so Verify
     # can prove they are gone. Never logged, stored or sent between processes.
     secrets: list[str] = field(default_factory=list)
+    # Edits that come from the job's options rather than a detection (a purpose stamp).
+    extra_edits: list[Edit] = field(default_factory=list)
+    # Things the adapter deliberately leaves visible (an ID holder's photo), as
+    # tokens Verify should not treat as leaks: masked previews or "box:x0,y0,x1,y1".
+    kept: list[str] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
 
 
 class Adapter(Protocol):
@@ -53,3 +59,8 @@ def _load_builtin() -> None:
     from unleak.formats import email, text  # noqa: F401
     from unleak.formats.office import docx, pptx, xlsx  # noqa: F401
     from unleak.formats.pdf import adapter  # noqa: F401
+
+    try:  # the image stack (OpenCV, ONNX Runtime, OCR) is an optional extra
+        from unleak.formats.image import adapter as _image  # noqa: F401
+    except ImportError:
+        pass

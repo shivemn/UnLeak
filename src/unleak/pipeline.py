@@ -11,11 +11,13 @@ import time
 from dataclasses import dataclass, field
 
 from unleak.core.contracts import (
+    Box,
     Detection,
     Edit,
     EditAction,
     FileKind,
     FindingType,
+    ImageMode,
     JobOptions,
     Plan,
     QualityReport,
@@ -41,6 +43,8 @@ class DetectOutcome:
     detections: list[Detection]
     plan: Plan
     secrets: list[str] = field(default_factory=list, repr=False)
+    kept: frozenset[str] = frozenset()  # left visible on purpose by the adapter
+    notes: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -63,8 +67,44 @@ def detect(data: bytes, options: JobOptions | None = None) -> DetectOutcome:
     kind = sniff(data)
     adapter = get_adapter(kind)
     found = adapter.detect(data, options)
-    plan = build_plan(kind, found.detections, entities=options.entities)
-    return DetectOutcome(kind, found.detections, plan, found.secrets)
+    partial = options.partial_aadhaar or options.image_mode is ImageMode.ID_COPY
+    plan = build_plan(kind, found.detections, entities=options.entities,
+                      partial_aadhaar=partial, blur_faces=options.blur_faces)
+    if found.extra_edits:
+        plan = extend_plan(plan, found.extra_edits)
+    return DetectOutcome(kind, found.detections, plan, found.secrets, frozenset(found.kept),
+                         list(found.notes))
+
+
+def kept_tokens(detections: list[Detection]) -> frozenset[str]:
+    """Tokens Verify uses to recognise items a reviewer chose to keep: the masked
+    preview, and for visual formats the box."""
+    tokens = set()
+    for d in detections:
+        if d.preview:
+            tokens.add(d.preview)
+        if d.location.box is not None:
+            b = d.location.box
+            tokens.add(f"box:{b.x0:.0f},{b.y0:.0f},{b.x1:.0f},{b.y1:.0f}")
+    return frozenset(tokens)
+
+
+def _kept_boxes(kept: frozenset[str]) -> list[Box]:
+    boxes = []
+    for t in kept:
+        if t.startswith("box:"):
+            x0, y0, x1, y1 = (float(v) for v in t[4:].split(","))
+            boxes.append(Box(x0=x0, y0=y0, x1=x1, y1=y1))
+    return boxes
+
+
+def _is_kept(f, kept: frozenset[str], boxes: list[Box]) -> bool:
+    if f.type is not FindingType.REMAINING_PII:
+        return False
+    if f.location.box is not None and boxes:
+        return any(f.location.box.overlap_ratio(b) > 0.3 or b.overlap_ratio(f.location.box) > 0.3
+                   for b in boxes)
+    return bool(f.preview) and f.preview in kept and f.location.box is None
 
 
 def _respect_kept(report: VerifyReport, kept: frozenset[str]) -> VerifyReport:
@@ -72,9 +112,10 @@ def _respect_kept(report: VerifyReport, kept: frozenset[str]) -> VerifyReport:
     downgraded to INFO, so it neither fails the job nor triggers the retry."""
     if not kept:
         return report
+    boxes = _kept_boxes(kept)
     findings = tuple(
-        f.model_copy(update={"severity": Severity.INFO, "detail": f"{f.detail} (kept by reviewer)"})
-        if f.type is FindingType.REMAINING_PII and f.preview in kept else f
+        f.model_copy(update={"severity": Severity.INFO, "detail": f"{f.detail} (kept)"})
+        if f.severity is not Severity.CRITICAL and _is_kept(f, kept, boxes) else f
         for f in report.findings
     )
     return report.model_copy(update={"findings": findings})
@@ -112,15 +153,21 @@ def remove(data: bytes, options: JobOptions | None = None, plan: Plan | None = N
     outcome = detect(data, options)
     t1 = time.perf_counter()
     chosen = plan or outcome.plan
-    output, final_plan, report = apply_and_verify(data, outcome.kind, chosen, outcome.secrets)
+    output, final_plan, report = apply_and_verify(data, outcome.kind, chosen, outcome.secrets,
+                                                  outcome.kept)
     t2 = time.perf_counter()
+    adapter = get_adapter(outcome.kind)
+    if hasattr(adapter, "quality"):
+        quality = adapter.quality(data, output, final_plan)
+    else:
+        quality = QualityReport(notes=("structure-preserving edit; untouched content copied",))
     return RemoveResult(
         kind=outcome.kind,
         output=output,
         plan=final_plan,
         detections=outcome.detections,
         verify=report,
-        quality=QualityReport(notes=("structure-preserving edit; untouched content copied",)),
+        quality=quality,
         timings_ms={"detect": (t1 - t0) * 1000, "apply_verify": (t2 - t1) * 1000},
     )
 
