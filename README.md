@@ -29,8 +29,8 @@ Indian identifiers are first class: Aadhaar (Verhoeff check), Aadhaar VID, PAN
 voter ID, plus cards (Luhn), phone numbers, email addresses and one-time passwords.
 Masked Aadhaar (`XXXX XXXX 1234`) is supported.
 
-Not yet: scanned PDFs, video and audio, invisible per-recipient marks, and the
-image protection that makes AI editors refuse a photo. These are the next phases.
+Not yet: scanned PDFs, video and audio, and the image protection that makes AI
+editors refuse a photo. These are the next phases.
 
 ### Images
 
@@ -55,6 +55,30 @@ image protection that makes AI editors refuse a photo. These are the next phases
 - **Detect small, edit big.** Detectors see a copy at most 1280 px on its long side
   and run in parallel; the edit happens at full resolution.
 
+### Trace: know who leaked a copy
+
+When you have to share an ID or a photo, Trace adds an invisible mark for that
+one recipient and gives you a signed receipt. If the copy turns up somewhere it
+should not, Unleak reads the mark and your receipt says whose copy it was.
+
+- **Nothing is stored.** The service issues a random 64-bit mark ID, embeds it,
+  signs a receipt binding it to the file's hash, and forgets. Only the receipt,
+  kept by you, links the mark to a name. You can even send only a hash of the
+  recipient and purpose, so the names never leave your device.
+- **Two layers.** A secret, keyed spread-spectrum mark (after Cox et al., 1997)
+  in mid-frequency DCT coefficients, with a MAC so marks cannot be forged or
+  guessed; and, when installed, Adobe's open TrustMark, which C2PA tools can read.
+  A mark found only in the public layer is reported as unauthenticated.
+- **Robust.** Survives JPEG 50, resizing to 1080 px, crops, screenshots,
+  rotation, and someone re-marking the copy with their own key
+  (`scripts/trace_robustness.py`). About 42 dB PSNR. A 12 MP photo is marked in
+  about 0.4 s and read in under 0.1 s.
+- **Evidence you can act on.** `unleak trace evidence` writes a PDF with the
+  file hash, decoded mark, receipt check and timestamps, signed with a C2PA
+  manifest, plus a ready grievance under India's IT Rules (platforms must act on
+  intimate-image complaints within 2 hours) and StopNCII guidance. The suspect
+  image is left out unless you ask for a preview.
+
 ## Quick start
 
 ```bash
@@ -68,6 +92,11 @@ unleak verify someone-elses.pdf --fix    # repair a PDF's hidden leaks
 unleak redact holiday.jpg                # faces, plates, signs, GPS
 unleak redact aadhaar.jpg --mode id_copy --stamp "HDFC Bank KYC"
 unleak models                            # fetch the face and plate models once
+
+unleak trace mark aadhaar.jpg --to "HDFC Bank" --purpose "KYC"   # + .receipt.json
+unleak redact aadhaar.jpg --mode id_copy --stamp "HDFC Bank KYC" --trace-to "HDFC Bank"
+unleak trace read found-online.jpg --receipt ./receipts/          # whose copy is it?
+unleak trace evidence found-online.jpg --receipt ./receipts/ --platform Instagram
 unleak serve                             # HTTP API on 127.0.0.1:8000
 ```
 
@@ -142,6 +171,10 @@ client -> Caddy (TLS, size limits, no access logs)
 | GET | `/v1/jobs/{id}/download` | The result, once |
 | DELETE | `/v1/jobs/{id}` | Destroy now |
 | POST | `/v1/verify` | Check a file redacted elsewhere |
+| POST | `/v1/trace/mark` | Mark an image for a recipient; receipt in `X-Unleak-Receipt` |
+| POST | `/v1/trace/decode` | Read a suspect copy's mark; match it against receipts |
+| POST | `/v1/trace/evidence` | Evidence report (PDF) with takedown templates |
+| GET | `/v1/trace/public-key` | Receipt-signing key fingerprint and public key |
 
 ## Models
 
@@ -162,6 +195,11 @@ sudo swapoff -a         # keep scratch bytes in RAM
 docker compose up -d --build
 ```
 
+`UNLEAK_TRACE_SECRET` is the one key Trace depends on: back it up separately.
+Lose it and existing marks can no longer be read; leak it and others can read
+and forge marks. To rotate, set a new one and move the old one to
+`UNLEAK_TRACE_PREVIOUS_SECRETS`.
+
 On Oracle Always Free, convert the account to pay-as-you-go (still free within the
 limits) so idle instances are not reclaimed.
 
@@ -178,6 +216,15 @@ contain valid-looking but invented identifiers. Never add real documents to the
 repository.
 
 ## Known limits
+
+- Trace: the TrustMark layer is integrated but untested here (it needs PyTorch
+  and Adobe's model host); so is the keyed layer's resistance to TrustMark's
+  remover. Install `unleak[trustmark]` and run `scripts/trace_robustness.py`.
+- Trace marks images only, not PDFs or Office files. Arbitrary-angle rotation
+  and heavy perspective changes (a photo of a screen) break the keyed layer.
+- The evidence report's C2PA manifest is signed with Unleak's own certificate, so
+  C2PA validators show it as untrusted until it is issued by a CA on the C2PA
+  trust list. The signature and hashes still verify.
 
 - Images: number plates use a stopgap open model (open-image-models, YOLOv9 tiny).
   The fine-tuned RF-DETR detector for plates, ID cards, screens, avatars and
