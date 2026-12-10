@@ -14,6 +14,8 @@ GET  /healthz, /metrics
 
 from __future__ import annotations
 
+import base64
+import json
 import time
 from collections import Counter
 
@@ -22,13 +24,15 @@ from fastapi.responses import JSONResponse, PlainTextResponse, Response
 from pydantic import BaseModel
 
 from unleak import pipeline
-from unleak.core.contracts import FileKind, ImageMode, JobMode, JobOptions
+from unleak.core.contracts import IMAGE_KINDS, FileKind, ImageMode, JobMode, JobOptions
 from unleak.core.sniff import UnsupportedFile, sniff
 from unleak.service.app_state import build_service
 from unleak.service.jobs import JobError, JobService
 from unleak.service.security import BadToken, RateLimiter, check_token, ip_key, sign_token
 from unleak.service.settings import Settings
 from unleak.service.store import State
+from unleak.trace import core as trace_core
+from unleak.trace import evidence, takedown
 
 MEDIA = {
     FileKind.PDF: "application/pdf",
@@ -47,6 +51,14 @@ MEDIA = {
 EXT = {FileKind.PDF: "pdf", FileKind.DOCX: "docx", FileKind.XLSX: "xlsx", FileKind.PPTX: "pptx",
        FileKind.TEXT: "txt", FileKind.CSV: "csv", FileKind.EML: "eml", FileKind.JPEG: "jpg",
        FileKind.PNG: "png", FileKind.WEBP: "webp", FileKind.TIFF: "tif", FileKind.HEIC: "heic"}
+
+
+def _b64(raw: bytes) -> str:
+    return base64.b64encode(raw).decode()
+
+
+def _b64json(obj) -> str:
+    return base64.urlsafe_b64encode(json.dumps(obj, separators=(",", ":")).encode()).decode()
 
 
 class Approval(BaseModel):
@@ -103,22 +115,30 @@ def create_app(settings: Settings | None = None, service: JobService | None = No
         return job
 
     def _options(mode: JobMode, image_mode: ImageMode, blur_faces: bool, partial_aadhaar: bool,
-                 stamp: str | None) -> JobOptions:
+                 stamp: str | None, trace_to: str | None = None, trace_purpose: str | None = None) -> JobOptions:
         try:
             return JobOptions(mode=mode, image_mode=image_mode, blur_faces=blur_faces,
-                              partial_aadhaar=partial_aadhaar, stamp=stamp or None)
+                              partial_aadhaar=partial_aadhaar, stamp=stamp or None,
+                              trace_to=trace_to or None, trace_purpose=trace_purpose or None)
         except ValueError as exc:
             raise HTTPException(422, "invalid options") from exc
 
     @app.post("/v1/quick")
     async def quick(file: UploadFile = File(...), image_mode: ImageMode = Form(ImageMode.AUTO),
                     blur_faces: bool = Form(False), partial_aadhaar: bool = Form(False),
-                    stamp: str | None = Form(None)):
-        options = _options(JobMode.AUTO, image_mode, blur_faces, partial_aadhaar, stamp)
+                    stamp: str | None = Form(None), trace_to: str | None = Form(None),
+                    trace_purpose: str | None = Form(None)):
+        options = _options(JobMode.AUTO, image_mode, blur_faces, partial_aadhaar, stamp, trace_to, trace_purpose)
         data = await _read(file)
         t0 = time.perf_counter()
         try:
-            result = pipeline.remove(data, options)
+            if options.trace_to:
+                result = pipeline.remove(data, options.model_copy(update={"trace_to": None}))
+                if sniff(result.output).value in IMAGE_KINDS:
+                    out, rec, note = pipeline.trace_output(result.output, options, service.keyring)
+                    result.output, result.receipt = out, rec
+            else:
+                result = pipeline.remove(data, options)
         except UnsupportedFile as exc:
             raise HTTPException(415, str(exc)) from exc
         except pipeline.LeakRemains as exc:
@@ -129,7 +149,9 @@ def create_app(settings: Settings | None = None, service: JobService | None = No
             del data
         metrics[f"quick_{result.kind.value}"] += 1
         out_kind = sniff(result.output)  # HEIC comes back as PNG
+        extra = {"X-Unleak-Receipt": _b64json(result.receipt)} if result.receipt else {}
         return Response(result.output, media_type=MEDIA[out_kind], headers={
+            **extra,
             "Content-Disposition": f'attachment; filename="redacted.{EXT[out_kind]}"',
             "X-Unleak-Edits": str(len(result.plan.edits)),
             "X-Unleak-Leaks": str(result.verify.leak_count),
@@ -140,8 +162,9 @@ def create_app(settings: Settings | None = None, service: JobService | None = No
     @app.post("/v1/jobs", status_code=202)
     async def create_job(file: UploadFile = File(...), mode: JobMode = Form(JobMode.AUTO),
                          image_mode: ImageMode = Form(ImageMode.AUTO), blur_faces: bool = Form(False),
-                         partial_aadhaar: bool = Form(False), stamp: str | None = Form(None)):
-        options = _options(mode, image_mode, blur_faces, partial_aadhaar, stamp)
+                         partial_aadhaar: bool = Form(False), stamp: str | None = Form(None),
+                         trace_to: str | None = Form(None), trace_purpose: str | None = Form(None)):
+        options = _options(mode, image_mode, blur_faces, partial_aadhaar, stamp, trace_to, trace_purpose)
         data = await _read(file)
         try:
             job_id = service.submit(data, options)
@@ -159,6 +182,9 @@ def create_app(settings: Settings | None = None, service: JobService | None = No
             exp = int(time.time()) + settings.ready_ttl_s
             out["download"] = f"/v1/jobs/{job.id}/download?token={sign_token(settings.token_key, job.id, exp)}"
             out["summary"] = service.scratch.read_json(job.id, "summary.json")
+            if service.scratch.has(job.id, "receipt.json"):
+                # Keep this: it is the only record linking the mark to the recipient.
+                out["receipt"] = service.scratch.read_json(job.id, "receipt.json")
         return out
 
     @app.get("/v1/jobs/{job_id}")
@@ -218,6 +244,86 @@ def create_app(settings: Settings | None = None, service: JobService | None = No
         except UnsupportedFile as exc:
             raise HTTPException(415, str(exc)) from exc
         return {"leaks": rep.leak_count, "clean": rep.clean, **rep.model_dump(mode="json")}
+
+    # ---- Trace ---------------------------------------------------------------
+
+    @app.get("/v1/trace/public-key")
+    def trace_public_key():
+        ring = service.keyring
+        return {"key_id": ring.current.key_id, "public_key": _b64(ring.current.public_key_raw),
+                "previous": [{"key_id": k.key_id, "public_key": _b64(k.public_key_raw)} for k in ring.previous]}
+
+    @app.post("/v1/trace/mark")
+    async def trace_mark(file: UploadFile = File(...), recipient: str | None = Form(None),
+                         purpose: str = Form(""), label_sha256: str | None = Form(None)):
+        """Mark an image for one recipient. Send ``recipient`` (and ``purpose``), or only
+        ``label_sha256`` to keep the names on your device. Nothing is stored."""
+        if not recipient and not (label_sha256 and len(label_sha256) == 64):
+            raise HTTPException(422, "recipient or a 64-character label_sha256 is required")
+        data = await _read(file)
+        try:
+            marked = trace_core.mark(data, service.keyring, recipient=(recipient or "")[:120] or None,
+                                     purpose=purpose[:200], label_sha256=label_sha256)
+        except UnsupportedFile as exc:
+            raise HTTPException(415, str(exc)) from exc
+        except trace_core.TraceError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        metrics["trace_marked"] += 1
+        kind = sniff(marked.data)
+        return Response(marked.data, media_type=MEDIA[kind], headers={
+            "Content-Disposition": f'attachment; filename="marked.{EXT[kind]}"',
+            "X-Unleak-Receipt": _b64json(marked.receipt),
+            "X-Unleak-Mark-Id": f"{marked.mark_id:016x}",
+            "X-Unleak-Psnr": str(marked.psnr_db),
+        })
+
+    def _receipts(raw: list[str] | None) -> list[dict]:
+        out = []
+        for item in raw or []:
+            try:
+                out.append(json.loads(item))
+            except ValueError as exc:
+                raise HTTPException(422, "a receipt is not valid JSON") from exc
+        return out
+
+    @app.post("/v1/trace/decode")
+    async def trace_decode(file: UploadFile = File(...), receipt: list[str] | None = Form(None)):
+        """Read the mark from a suspect file; with receipts, say which copy it is."""
+        data = await _read(file)
+        try:
+            result = trace_core.read(data, service.keyring)
+        except UnsupportedFile as exc:
+            raise HTTPException(415, str(exc)) from exc
+        out = result.as_dict()
+        hit = trace_core.match(result, _receipts(receipt))
+        if hit:
+            rec, chk = hit
+            out["receipt"] = {"matched": True, "signature_valid": chk.signature_valid, "label_valid": chk.label_valid,
+                              "issued_at": chk.issued_at, "label": rec.get("label")}
+        elif receipt:
+            out["receipt"] = {"matched": False}
+        metrics["trace_decoded"] += 1
+        return out
+
+    @app.post("/v1/trace/evidence")
+    async def trace_evidence(file: UploadFile = File(...), receipt: list[str] | None = Form(None),
+                             platform: str = Form("[platform name]"), content_url: str = Form("[link]"),
+                             complainant: str = Form("[your name]"), contact: str = Form("[contact]"),
+                             intimate: bool = Form(False)):
+        """Evidence report (PDF) for a suspect copy, with takedown templates."""
+        data = await _read(file)
+        try:
+            result = trace_core.read(data, service.keyring)
+        except UnsupportedFile as exc:
+            raise HTTPException(415, str(exc)) from exc
+        hit = trace_core.match(result, _receipts(receipt))
+        case = takedown.Case(platform=platform[:120], content_url=content_url[:500], complainant=complainant[:120],
+                             contact=contact[:120], intimate=intimate)
+        pdf = evidence.build(suspect_sha256=trace_core.sha256(data), suspect_size=len(data),
+                             suspect_type=MEDIA[sniff(data)], result=result, receipt=hit[0] if hit else None,
+                             check=hit[1] if hit else None, keys=service.keyring.current, case=case)
+        return Response(pdf, media_type="application/pdf",
+                        headers={"Content-Disposition": 'attachment; filename="unleak-evidence.pdf"'})
 
     @app.get("/healthz")
     def health():

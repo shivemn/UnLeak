@@ -9,7 +9,7 @@ from pathlib import Path
 import typer
 
 from unleak import pipeline
-from unleak.core.contracts import EntityType, FileKind, ImageMode, JobOptions, Severity
+from unleak.core.contracts import IMAGE_KINDS, EntityType, FileKind, ImageMode, JobOptions, Severity
 from unleak.core.sniff import UnsupportedFile, sniff
 
 app = typer.Typer(add_completion=False, no_args_is_help=True,
@@ -48,6 +48,8 @@ def redact(
     image_mode: ImageMode = typer.Option(ImageMode.AUTO, "--mode", help="Images: photo, screenshot or id_copy."),
     stamp: str = typer.Option(None, help="ID copy mode: recipient and purpose, e.g. 'HDFC Bank KYC'."),
     blur_faces: bool = typer.Option(False, help="Blur faces instead of filling them (photos only)."),
+    trace_to: str = typer.Option(None, help="Images: add an invisible mark for this recipient (writes a receipt)."),
+    trace_purpose: str = typer.Option("", help="Purpose recorded in the Trace receipt."),
     as_json: bool = typer.Option(False, "--json", help="Print a JSON summary."),
 ):
     """Redact personal data from FILE and verify the result."""
@@ -82,6 +84,14 @@ def redact(
     out_kind = sniff(out)
     suffix = _SUFFIX.get(out_kind, file.suffix) if out_kind is not outcome.kind else file.suffix
     target = output or file.with_name(f"{file.stem}.redacted{suffix}")
+    receipt_path = None
+    if trace_to:
+        if out_kind.value not in IMAGE_KINDS:
+            _fail("--trace-to marks images only")
+        out, rec, note = pipeline.trace_output(out, options.model_copy(
+            update={"trace_to": trace_to, "trace_purpose": trace_purpose}))
+        receipt_path = target.with_name(f"{target.stem}.receipt.json")
+        receipt_path.write_text(json.dumps(rec, indent=2))
     target.write_bytes(out)
     if as_json:
         typer.echo(json.dumps({"output": str(target), "kind": outcome.kind.value,
@@ -94,6 +104,9 @@ def redact(
             typer.echo(f"  {d.entity.value:<10} {d.preview:<24} {d.location.part}")
     for note in outcome.notes:
         typer.echo(f"  ({note})")
+    if receipt_path:
+        typer.secho(f"Trace receipt -> {receipt_path} (keep it: it is the only link to {trace_to})",
+                    fg=typer.colors.CYAN)
 
 
 @app.command()
@@ -140,6 +153,139 @@ def verify(
         typer.secho(f"Fixed -> {target} ({after.leak_count} leak(s) remain)", fg=colour)
         raise typer.Exit(0 if after.clean else 1)
     raise typer.Exit(0 if report.clean else 1)
+
+
+trace_app = typer.Typer(no_args_is_help=True, help="Invisible per-recipient marks and leak evidence.")
+app.add_typer(trace_app, name="trace")
+
+
+@trace_app.command("mark")
+def trace_mark(
+    file: Path,
+    to: str = typer.Option(..., "--to", help="Who receives this copy."),
+    purpose: str = typer.Option("", help="Why they receive it."),
+    output: Path = typer.Option(None, "-o", "--output"),
+):
+    """Mark an image for one recipient and write a signed receipt beside it."""
+    from unleak.trace import core
+    from unleak.trace.keys import load_keyring
+
+    data = _read(file)
+    try:
+        marked = core.mark(data, load_keyring(), recipient=to, purpose=purpose)
+    except (UnsupportedFile, core.TraceError) as exc:
+        _fail(str(exc))
+    out_kind = sniff(marked.data)
+    suffix = _SUFFIX.get(out_kind, file.suffix) if out_kind.value != sniff(data).value else file.suffix
+    target = output or file.with_name(f"{file.stem}.marked{suffix}")
+    target.write_bytes(marked.data)
+    receipt_path = target.with_name(f"{target.stem}.receipt.json")
+    receipt_path.write_text(json.dumps(marked.receipt, indent=2))
+    typer.secho(f"Marked {marked.mark_id:016x} for {to} -> {target} ({marked.psnr_db} dB)", fg=typer.colors.GREEN)
+    typer.echo(f"  receipt: {receipt_path}  (keep it private: it links the mark to {to})")
+
+
+def _load_receipts(paths: list[Path] | None) -> list[dict]:
+    recs = []
+    for p in paths or []:
+        for item in sorted(p.glob("*.receipt.json")) if p.is_dir() else [p]:
+            try:
+                recs.append(json.loads(item.read_text()))
+            except (OSError, ValueError):
+                typer.secho(f"  skipped unreadable receipt {item}", fg=typer.colors.YELLOW, err=True)
+    return recs
+
+
+@trace_app.command("read")
+def trace_read(
+    file: Path,
+    receipt: list[Path] = typer.Option(None, "--receipt", help="Receipt files or folders of receipts."),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Read the mark in a suspect copy and say which receipt (recipient) it belongs to."""
+    from unleak.trace import core
+    from unleak.trace.keys import load_keyring
+
+    try:
+        result = core.read(_read(file), load_keyring())
+    except UnsupportedFile as exc:
+        _fail(str(exc))
+    hit = core.match(result, _load_receipts(receipt))
+    if as_json:
+        out = result.as_dict()
+        if hit:
+            out["receipt"] = {"label": hit[0].get("label"), "signature_valid": hit[1].signature_valid,
+                              "label_valid": hit[1].label_valid, "issued_at": hit[1].issued_at}
+        typer.echo(json.dumps(out, indent=2))
+    elif not result.found:
+        typer.secho("No Unleak mark found.", fg=typer.colors.YELLOW)
+    else:
+        how = "authenticated" if result.authenticated else "public layer only, not authenticated"
+        typer.secho(f"Mark {result.mark_id} ({how}, confidence {result.confidence:.2f})", fg=typer.colors.GREEN)
+        if hit:
+            label, chk = hit[0].get("label") or {}, hit[1]
+            state = "valid" if chk.ok else f"PROBLEM: {chk.problem}"
+            typer.echo(f"  issued {chk.issued_at} to {label.get('recipient', '?')}"
+                       f"{' for ' + label['purpose'] if label.get('purpose') else ''}  (receipt {state})")
+        elif receipt:
+            typer.echo("  none of the receipts given matches this mark")
+    raise typer.Exit(0 if result.found else 1)
+
+
+@trace_app.command("evidence")
+def trace_evidence(
+    file: Path,
+    receipt: list[Path] = typer.Option(None, "--receipt"),
+    output: Path = typer.Option(None, "-o", "--output"),
+    platform: str = typer.Option("[platform name]", help="Where the copy was found."),
+    url: str = typer.Option("[link]", help="Link to the post or account."),
+    name: str = typer.Option("[your name]", help="Complainant name for the grievance."),
+    contact: str = typer.Option("[contact]", help="Email or phone for replies."),
+    intimate: bool = typer.Option(False, help="Nudity, sexual content or a morphed image (2-hour rule)."),
+    include_preview: bool = typer.Option(False, help="Put a thumbnail of the suspect image in the report."),
+):
+    """Write an evidence report (PDF) for a suspect copy, with takedown templates."""
+    import io
+
+    from unleak.trace import core, evidence, takedown
+    from unleak.trace.keys import load_keyring
+
+    data = _read(file)
+    keyring = load_keyring()
+    try:
+        result = core.read(data, keyring)
+    except UnsupportedFile as exc:
+        _fail(str(exc))
+    hit = core.match(result, _load_receipts(receipt))
+    preview = None
+    if include_preview and not intimate:
+        from PIL import Image
+
+        with Image.open(io.BytesIO(data)) as im:
+            im.thumbnail((360, 360))
+            buf = io.BytesIO()
+            im.convert("RGB").save(buf, "JPEG", quality=80)
+            preview = buf.getvalue()
+    pdf = evidence.build(suspect_sha256=core.sha256(data), suspect_size=len(data), suspect_type=sniff(data).value,
+                         result=result, receipt=hit[0] if hit else None, check=hit[1] if hit else None,
+                         keys=keyring.current, preview_jpeg=preview,
+                         case=takedown.Case(platform=platform, content_url=url, complainant=name, contact=contact,
+                                            intimate=intimate))
+    target = output or file.with_name(f"{file.stem}.evidence.pdf")
+    target.write_bytes(pdf)
+    typer.secho(f"Evidence report -> {target}", fg=typer.colors.GREEN)
+
+
+@trace_app.command("key")
+def trace_key():
+    """Show this installation's Trace key fingerprint and public key."""
+    import base64
+
+    from unleak.trace.keys import load_keyring
+
+    ring = load_keyring()
+    typer.echo(f"key id      {ring.current.key_id}")
+    typer.echo(f"public key  {base64.b64encode(ring.current.public_key_raw).decode()}")
 
 
 @app.command()
