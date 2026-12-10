@@ -56,6 +56,7 @@ class RemoveResult:
     verify: VerifyReport
     quality: QualityReport
     timings_ms: dict[str, float]
+    receipt: dict | None = None  # present when the output was marked with Trace
 
     @property
     def sha256(self) -> str:
@@ -161,6 +162,13 @@ def remove(data: bytes, options: JobOptions | None = None, plan: Plan | None = N
         quality = adapter.quality(data, output, final_plan)
     else:
         quality = QualityReport(notes=("structure-preserving edit; untouched content copied",))
+    timings = {"detect": (t1 - t0) * 1000, "apply_verify": (t2 - t1) * 1000}
+    rec = None
+    options = options or JobOptions()
+    if options.trace_to:
+        output, rec, note = trace_output(output, options)
+        quality = quality.model_copy(update={"notes": (*quality.notes, note)})
+        timings["trace"] = (time.perf_counter() - t2) * 1000
     return RemoveResult(
         kind=outcome.kind,
         output=output,
@@ -168,8 +176,21 @@ def remove(data: bytes, options: JobOptions | None = None, plan: Plan | None = N
         detections=outcome.detections,
         verify=report,
         quality=quality,
-        timings_ms={"detect": (t1 - t0) * 1000, "apply_verify": (t2 - t1) * 1000},
+        timings_ms=timings,
+        receipt=rec,
     )
+
+
+def trace_output(output: bytes, options: JobOptions, keyring=None) -> tuple[bytes, dict, str]:
+    """Mark a redacted image for its recipient (after Verify: the mark adds no data)."""
+    from unleak.trace import core
+    from unleak.trace.keys import load_keyring
+
+    marked = core.mark(output, keyring or load_keyring(), recipient=options.trace_to,
+                       purpose=options.trace_purpose or "")
+    note = (f"Trace mark {marked.mark_id:016x} added ({', '.join(marked.layers)} layer"
+            f"{'s' if len(marked.layers) > 1 else ''}); every pixel changed slightly, {marked.psnr_db} dB PSNR")
+    return marked.data, marked.receipt, note
 
 
 def audit(data: bytes) -> VerifyReport:

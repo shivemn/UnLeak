@@ -14,6 +14,19 @@ def build_redis(settings: Settings):
     return redis.Redis.from_url(settings.redis_url)
 
 
+def build_keyring(settings: Settings):
+    import logging
+    import secrets
+
+    from unleak.trace.keys import load_keyring
+
+    if not settings.trace_secret:
+        logging.getLogger("unleak").warning(
+            "UNLEAK_TRACE_SECRET is not set: using a temporary Trace key; marks made now will not "
+            "decode after a restart")
+    return load_keyring(settings.trace_secret or secrets.token_hex(32), settings.trace_previous)
+
+
 def build_service(settings: Settings | None = None, inline: bool | None = None) -> JobService:
     settings = settings or Settings()
     hook = FscryptHook() if settings.use_fscrypt else None
@@ -23,4 +36,4 @@ def build_service(settings: Settings | None = None, inline: bool | None = None) 
 
         queue = StreamQueue(build_redis(settings), max_deliveries=settings.max_attempts)
     return JobService(settings, JobStore(settings.database_url), Scratch(settings.scratch_root, hook),
-                      queue)
+                      queue, build_keyring(settings))

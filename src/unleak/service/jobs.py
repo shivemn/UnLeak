@@ -32,12 +32,22 @@ def _loc_key(loc) -> tuple:
     return (loc.part, loc.start, loc.end, loc.box)
 
 
+def kind_is_image(data: bytes) -> bool:
+    from unleak.core.contracts import IMAGE_KINDS
+
+    try:
+        return sniff(data).value in IMAGE_KINDS
+    except Exception:  # noqa: BLE001
+        return False
+
+
 class JobService:
-    def __init__(self, settings: Settings, store: JobStore, scratch: Scratch, queue=None):
+    def __init__(self, settings: Settings, store: JobStore, scratch: Scratch, queue=None, keyring=None):
         self.settings = settings
         self.store = store
         self.scratch = scratch
         self.queue = queue  # None means stages run inline in the calling process
+        self.keyring = keyring  # Trace keys; None loads them from the environment
 
     # ---- intake -------------------------------------------------------------
 
@@ -137,6 +147,11 @@ class JobService:
             self.scratch.write(job_id, "report.json", exc.report.model_dump_json().encode())
             self.fail(job_id, "verification found leaks after redaction")
             return
+        if options.trace_to and kind_is_image(output):
+            from unleak.trace.keys import load_keyring
+
+            output, rec, _ = pipeline.trace_output(output, options, self.keyring or load_keyring())
+            self.scratch.write_json(job_id, "receipt.json", rec)
         self.scratch.write(job_id, "output.bin", output)
         self.scratch.write(job_id, "report.json", report.model_dump_json().encode())
         self.scratch.write_json(job_id, "summary.json", {

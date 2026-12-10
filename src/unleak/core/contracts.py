@@ -244,6 +244,9 @@ class JobOptions(_Model):
     blur_faces: bool = False
     # ID copy mode: recipient and purpose stamped across the card, e.g. "HDFC Bank KYC".
     stamp: str | None = Field(default=None, max_length=80)
+    # Trace: add an invisible mark for this recipient and return a signed receipt.
+    trace_to: str | None = Field(default=None, max_length=120)
+    trace_purpose: str | None = Field(default=None, max_length=200)
 
 
 class TaskMessage(_Model):

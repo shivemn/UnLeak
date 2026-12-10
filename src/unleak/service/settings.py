@@ -32,3 +32,7 @@ class Settings:
     max_attempts: int = field(default_factory=lambda: int(_env("MAX_ATTEMPTS", "3")))
     sandbox_memory_mb: int = field(default_factory=lambda: int(_env("SANDBOX_MEMORY_MB", "1536")))
     sandbox_cpu_s: int = field(default_factory=lambda: int(_env("SANDBOX_CPU_S", "120")))
+    # Trace master secret (hex, 32+ bytes) and retired ones, comma-separated. Without
+    # one, the service makes a temporary key and marks stop decoding after a restart.
+    trace_secret: str = field(default_factory=lambda: _env("TRACE_SECRET", ""))
+    trace_previous: str = field(default_factory=lambda: _env("TRACE_PREVIOUS_SECRETS", ""))
