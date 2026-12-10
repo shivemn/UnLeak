@@ -35,7 +35,7 @@ server = [
   "sqlalchemy>=2.0",
   "psycopg[binary]>=3.2",
   "redis>=5.0",
-  "unleak[image]",
+  "unleak[image,trace]",
 ]
 # Photos, screenshots and ID copies. jpeglib has no ARM64 wheel and builds from
 # source there (needs a C compiler).
@@ -51,6 +51,15 @@ image = [
   "pillow>=10.1",
   "pillow-heif>=0.16",
 ]
+# Trace: keyed mark, receipts, evidence reports.
+trace = [
+  "unleak[image]",
+  "reedsolo>=1.7",
+  "cryptography>=42",
+  "c2pa-python>=0.39",
+]
+# TrustMark base layer (PyTorch; weights fetched from Adobe's model host).
+trustmark = ["trustmark>=0.9"]
 ner = ["gliner>=0.2"]
 dev = [
   "pytest>=8.0",

@@ -16,6 +16,10 @@ x-app: &app
     UNLEAK_EXECUTION: streams
     UNLEAK_TOKEN_KEY: ${UNLEAK_TOKEN_KEY:?set UNLEAK_TOKEN_KEY}
     UNLEAK_RATE_SALT: ${UNLEAK_RATE_SALT:?set UNLEAK_RATE_SALT}
+    # Trace master secret. Back it up: without it, marks cannot be read. After
+    # rotating, move the old one to UNLEAK_TRACE_PREVIOUS_SECRETS.
+    UNLEAK_TRACE_SECRET: ${UNLEAK_TRACE_SECRET:?set UNLEAK_TRACE_SECRET}
+    UNLEAK_TRACE_PREVIOUS_SECRETS: ${UNLEAK_TRACE_PREVIOUS_SECRETS:-}
   volumes:
     - scratch:/scratch
   tmpfs:
