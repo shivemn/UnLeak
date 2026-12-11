@@ -32,6 +32,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: docker build -t unleak:ci .
       - run: |
-          docker run -d --name u -p 8000:8000 unleak:ci
-          for i in $(seq 1 20); do curl -fs localhost:8000/healthz && break; sleep 1; done
-          curl -fs localhost:8000/healthz
+          # Container names need at least two characters.
+          docker run -d --name unleak-ci -p 8000:8000 unleak:ci
+          for i in $(seq 1 30); do curl -fs localhost:8000/healthz && break; sleep 1; done
+          curl -fs localhost:8000/healthz || { docker logs unleak-ci; exit 1; }
