@@ -35,9 +35,10 @@ def _limit(memory_mb: int, cpu_s: int, threads: int = 1) -> None:
 
 def _child(task_json: str, memory_mb: int, cpu_s: int, threads: int = 1) -> None:
     _limit(memory_mb, cpu_s, threads)
-    from unleak.service.app_state import build_service
+    from unleak.service.app_state import build_redis, build_service
 
     service = build_service(inline=True)
+    service.handoff = StreamQueue(build_redis(service.settings), max_deliveries=service.settings.max_attempts)
     service.handle(TaskMessage.model_validate_json(task_json))
 
 
@@ -60,6 +61,7 @@ def serve(isolate: bool = True) -> None:
     service = build_service(inline=True)
     settings = service.settings
     queue = StreamQueue(build_redis(settings), max_deliveries=settings.max_attempts)
+    service.handoff = queue  # used when stages run in this process (--no-isolation)
     consumer = f"{socket.gethostname()}-{os.getpid()}"
     stopping = False
 

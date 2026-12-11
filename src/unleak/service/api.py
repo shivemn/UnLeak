@@ -29,7 +29,6 @@ from pydantic import BaseModel
 from unleak import pipeline
 from unleak.core.contracts import IMAGE_KINDS, FileKind, ImageMode, JobMode, JobOptions
 from unleak.core.sniff import UnsupportedFile, sniff
-from unleak.formats.image.models import ModelUnavailable
 from unleak.service.app_state import build_service
 from unleak.service.jobs import JobError, JobService, kind_is_image
 from unleak.service.security import BadToken, RateLimiter, check_token, ip_key, sign_token
@@ -183,6 +182,9 @@ def create_app(settings: Settings | None = None, service: JobService | None = No
         metrics["jobs"] += 1
         return _status(job_id)
 
+    def _job_options(job_id: str) -> JobOptions:
+        return JobOptions.model_validate_json(service.scratch.read(job_id, "options.json"))
+
     def _status(job_id: str) -> dict:
         job = _job(job_id)
         out = {"id": job.id, "state": job.state, "kind": job.kind, "mode": job.mode}
@@ -237,10 +239,11 @@ def create_app(settings: Settings | None = None, service: JobService | None = No
             raise HTTPException(409, f"job is {job.state}")
         data = service.scratch.read(job.id, "output.bin")
         kind = sniff(data)
+        name = "shielded" if _job_options(job.id).shield_only else "redacted"
         service.delivered(job.id)  # one download, then the bytes are gone
         metrics["delivered"] += 1
         return Response(data, media_type=MEDIA[kind], headers={
-            "Content-Disposition": f'attachment; filename="redacted.{EXT[kind]}"'})
+            "Content-Disposition": f'attachment; filename="{name}.{EXT[kind]}"'})
 
     @app.delete("/v1/jobs/{job_id}", status_code=204)
     def delete(job_id: str):
@@ -259,44 +262,33 @@ def create_app(settings: Settings | None = None, service: JobService | None = No
 
     # ---- Shield --------------------------------------------------------------
 
-    shield_slot = threading.Semaphore(1)  # one at a time: each run uses the CPU for a while
+    # In inline mode a shield runs inside the request: one at a time. With workers it
+    # is queued like any job, and the worker gives it its own memory and CPU limits.
+    shield_slot = threading.Semaphore(1)
 
-    @app.post("/v1/shield")
+    @app.post("/v1/shield", status_code=202)
     async def shield_image(file: UploadFile = File(...), strength: str = Form("standard"),
                            faces_only: bool = Form(False)):
-        """Protect a photo against AI editing. Nothing else about the image changes;
-        no personal data is removed (use /v1/jobs with shield=true for both)."""
-        from unleak.shield import core as shield_core
-
-        if strength not in shield_core.STRENGTHS:
-            raise HTTPException(422, f"strength must be one of {', '.join(shield_core.STRENGTHS)}")
+        """Protect a photo against AI editing, without removing anything from it.
+        Returns a job; poll it and download the result like any other."""
+        options = _options(JobMode.AUTO, ImageMode.AUTO, False, False, None, shield=True,
+                           shield_strength=strength, shield_faces_only=faces_only, shield_only=True)
         data = await _read(file)
-        if not shield_slot.acquire(blocking=False):
+        inline = service.queue is None
+        if inline and not shield_slot.acquire(blocking=False):
             metrics["shield_busy"] += 1
-            return JSONResponse({"detail": "Shield is busy; try again shortly or submit a job"},
-                                status_code=503, headers={"Retry-After": "60"})
+            return JSONResponse({"detail": "Shield is busy; try again shortly"}, status_code=503,
+                                headers={"Retry-After": "60"})
         try:
-            done = await run_in_threadpool(
-                shield_core.shield, data, strength=strength, faces_only=faces_only,
-                steps=settings.shield_steps, work_size=settings.shield_work_size,
-                threads=settings.shield_threads)
-        except UnsupportedFile as exc:
+            job_id = await run_in_threadpool(service.submit, data, options)
+        except JobError as exc:
             raise HTTPException(415, str(exc)) from exc
-        except ModelUnavailable as exc:
-            raise HTTPException(503, "Shield is not installed on this server") from exc
-        except shield_core.ShieldError as exc:
-            raise HTTPException(422, str(exc)) from exc
         finally:
-            shield_slot.release()
+            if inline:
+                shield_slot.release()
             del data
-        metrics["shielded"] += 1
-        kind = sniff(done.data)
-        return Response(done.data, media_type=MEDIA[kind], headers={
-            "Content-Disposition": f'attachment; filename="shielded.{EXT[kind]}"',
-            "X-Unleak-Shield": _b64json(done.report),
-            "X-Unleak-Shield-Level": done.level,
-            "X-Unleak-Psnr": str(done.psnr_db),
-        })
+        metrics["shield_jobs"] += 1
+        return _status(job_id)
 
     # ---- Trace ---------------------------------------------------------------
 
