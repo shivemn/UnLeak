@@ -50,6 +50,8 @@ def redact(
     blur_faces: bool = typer.Option(False, help="Blur faces instead of filling them (photos only)."),
     trace_to: str = typer.Option(None, help="Images: add an invisible mark for this recipient (writes a receipt)."),
     trace_purpose: str = typer.Option("", help="Purpose recorded in the Trace receipt."),
+    shield: bool = typer.Option(False, help="Images: also protect the result against AI editing (slow)."),
+    shield_strength: str = typer.Option("standard", help="Shield strength: light, standard or strong."),
     as_json: bool = typer.Option(False, "--json", help="Print a JSON summary."),
 ):
     """Redact personal data from FILE and verify the result."""
@@ -85,6 +87,17 @@ def redact(
     suffix = _SUFFIX.get(out_kind, file.suffix) if out_kind is not outcome.kind else file.suffix
     target = output or file.with_name(f"{file.stem}.redacted{suffix}")
     receipt_path = None
+    shield_note = None
+    if shield:
+        if out_kind.value not in IMAGE_KINDS:
+            _fail("--shield protects images only")
+        from unleak.formats.image.models import ModelUnavailable
+
+        try:
+            out, _, shield_note = pipeline.shield_output(out, options.model_copy(
+                update={"shield": True, "shield_strength": shield_strength}))
+        except (ModelUnavailable, ValueError) as exc:
+            _fail(str(exc))
     if trace_to:
         if out_kind.value not in IMAGE_KINDS:
             _fail("--trace-to marks images only")
@@ -104,18 +117,73 @@ def redact(
             typer.echo(f"  {d.entity.value:<10} {d.preview:<24} {d.location.part}")
     for note in outcome.notes:
         typer.echo(f"  ({note})")
+    if shield_note:
+        typer.secho(f"  {shield_note}", fg=typer.colors.CYAN)
     if receipt_path:
         typer.secho(f"Trace receipt -> {receipt_path} (keep it: it is the only link to {trace_to})",
                     fg=typer.colors.CYAN)
 
 
 @app.command()
-def models():
-    """Download and verify the image models (faces, number plates)."""
-    from unleak.formats.image.models import MODELS, fetch_all
+def models(shield: bool = typer.Option(False, "--shield", help="Also fetch Shield's encoders (about 670 MB).")):
+    """Download and verify the image models (faces, number plates; Shield's encoders)."""
+    from unleak.formats.image.models import MODELS, ModelUnavailable, fetch_all
 
     for key, path in fetch_all().items():
         typer.echo(f"  {key:<8} {MODELS[key].licence:<40} {path}")
+    if shield:
+        from unleak.shield.surrogate import SURROGATES, fetch
+
+        try:
+            fetched = fetch()
+        except ModelUnavailable as exc:
+            _fail(str(exc))
+        for key, path in fetched.items():
+            typer.echo(f"  shield-{key:<8} {SURROGATES[key].licence:<40} {path}")
+
+
+@app.command("shield")
+def shield_cmd(
+    file: Path,
+    output: Path = typer.Option(None, "-o", "--output"),
+    strength: str = typer.Option("standard", help="light, standard or strong (more visible, more robust)."),
+    faces_only: bool = typer.Option(False, help="Protect faces fully and leave the rest almost untouched."),
+    steps: int = typer.Option(30, help="Optimisation steps; more is stronger and slower."),
+    work_size: int = typer.Option(512, help="Long side, in pixels, the encoders see."),
+    encoder: list[str] = typer.Option(None, help="Encoders to attack: sd (default), sdxl; repeat for both."),
+    check: bool = typer.Option(False, help="Also report what the VAE reconstructs from each image."),
+    as_json: bool = typer.Option(False, "--json", help="Print the full report as JSON."),
+):
+    """Protect a photo against AI editing (face swaps, undressing, inpainting)."""
+    from unleak.formats.image.models import ModelUnavailable
+    from unleak.shield import core
+
+    data = _read(file)
+    try:
+        with typer.progressbar(length=steps, label="Shielding", file=sys.stderr) as bar:
+            done = core.shield(data, strength=strength, faces_only=faces_only, steps=steps, work_size=work_size,
+                               surrogates=tuple(encoder) if encoder else None, check=check,
+                               progress=lambda i, n: bar.update(1))
+    except (UnsupportedFile, ModelUnavailable, core.ShieldError, ValueError) as exc:
+        _fail(str(exc))
+    out_kind = sniff(done.data)
+    suffix = _SUFFIX.get(out_kind, file.suffix) if out_kind.value != sniff(data).value else file.suffix
+    target = output or file.with_name(f"{file.stem}.shielded{suffix}")
+    target.write_bytes(done.data)
+    if as_json:
+        typer.echo(json.dumps({"output": str(target), **done.report}, indent=2))
+        return
+    p = done.report["protection"]
+    colour = typer.colors.GREEN if done.level != "weak" else typer.colors.YELLOW
+    typer.secho(f"Shielded -> {target} ({done.level} protection, {done.psnr_db} dB PSNR)", fg=colour)
+    typer.echo(f"  protection  as saved {p['as_saved']:.2f}   after JPEG 75 {p['jpeg_75']:.2f}   "
+               f"at half size {p['half_size']:.2f}   (0 none, 1 full)")
+    rec = done.report.get("reconstruction")
+    if rec:
+        typer.echo(f"  {rec['encoder']} VAE reconstruction  original {rec['original_db']} dB   "
+                   f"shielded {rec['shielded_db']} dB")
+    if done.level == "weak":
+        typer.echo("  try --strength strong, more --steps, or a less compressed original")
 
 
 @app.command()
