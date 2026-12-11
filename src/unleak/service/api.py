@@ -9,6 +9,7 @@ GET  /v1/jobs/{id}/report       verification report
 GET  /v1/jobs/{id}/download     the output, once; the job is destroyed after
 DELETE /v1/jobs/{id}            destroy now
 POST /v1/verify         check a file redacted elsewhere
+POST /v1/shield         protect a photo against AI editing (one at a time; slow)
 GET  /healthz, /metrics
 """
 
@@ -16,18 +17,21 @@ from __future__ import annotations
 
 import base64
 import json
+import threading
 import time
 from collections import Counter
 
 from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, PlainTextResponse, Response
 from pydantic import BaseModel
 
 from unleak import pipeline
 from unleak.core.contracts import IMAGE_KINDS, FileKind, ImageMode, JobMode, JobOptions
 from unleak.core.sniff import UnsupportedFile, sniff
+from unleak.formats.image.models import ModelUnavailable
 from unleak.service.app_state import build_service
-from unleak.service.jobs import JobError, JobService
+from unleak.service.jobs import JobError, JobService, kind_is_image
 from unleak.service.security import BadToken, RateLimiter, check_token, ip_key, sign_token
 from unleak.service.settings import Settings
 from unleak.service.store import State
@@ -115,11 +119,12 @@ def create_app(settings: Settings | None = None, service: JobService | None = No
         return job
 
     def _options(mode: JobMode, image_mode: ImageMode, blur_faces: bool, partial_aadhaar: bool,
-                 stamp: str | None, trace_to: str | None = None, trace_purpose: str | None = None) -> JobOptions:
+                 stamp: str | None, trace_to: str | None = None, trace_purpose: str | None = None,
+                 **shield) -> JobOptions:
         try:
             return JobOptions(mode=mode, image_mode=image_mode, blur_faces=blur_faces,
                               partial_aadhaar=partial_aadhaar, stamp=stamp or None,
-                              trace_to=trace_to or None, trace_purpose=trace_purpose or None)
+                              trace_to=trace_to or None, trace_purpose=trace_purpose or None, **shield)
         except ValueError as exc:
             raise HTTPException(422, "invalid options") from exc
 
@@ -163,9 +168,14 @@ def create_app(settings: Settings | None = None, service: JobService | None = No
     async def create_job(file: UploadFile = File(...), mode: JobMode = Form(JobMode.AUTO),
                          image_mode: ImageMode = Form(ImageMode.AUTO), blur_faces: bool = Form(False),
                          partial_aadhaar: bool = Form(False), stamp: str | None = Form(None),
-                         trace_to: str | None = Form(None), trace_purpose: str | None = Form(None)):
-        options = _options(mode, image_mode, blur_faces, partial_aadhaar, stamp, trace_to, trace_purpose)
+                         trace_to: str | None = Form(None), trace_purpose: str | None = Form(None),
+                         shield: bool = Form(False), shield_strength: str = Form("standard"),
+                         shield_faces_only: bool = Form(False)):
+        options = _options(mode, image_mode, blur_faces, partial_aadhaar, stamp, trace_to, trace_purpose,
+                           shield=shield, shield_strength=shield_strength, shield_faces_only=shield_faces_only)
         data = await _read(file)
+        if options.shield and not kind_is_image(data):
+            raise HTTPException(415, "Shield protects images only")
         try:
             job_id = service.submit(data, options)
         except JobError as exc:
@@ -182,6 +192,8 @@ def create_app(settings: Settings | None = None, service: JobService | None = No
             exp = int(time.time()) + settings.ready_ttl_s
             out["download"] = f"/v1/jobs/{job.id}/download?token={sign_token(settings.token_key, job.id, exp)}"
             out["summary"] = service.scratch.read_json(job.id, "summary.json")
+            if service.scratch.has(job.id, "shield.json"):
+                out["shield"] = service.scratch.read_json(job.id, "shield.json")
             if service.scratch.has(job.id, "receipt.json"):
                 # Keep this: it is the only record linking the mark to the recipient.
                 out["receipt"] = service.scratch.read_json(job.id, "receipt.json")
@@ -244,6 +256,47 @@ def create_app(settings: Settings | None = None, service: JobService | None = No
         except UnsupportedFile as exc:
             raise HTTPException(415, str(exc)) from exc
         return {"leaks": rep.leak_count, "clean": rep.clean, **rep.model_dump(mode="json")}
+
+    # ---- Shield --------------------------------------------------------------
+
+    shield_slot = threading.Semaphore(1)  # one at a time: each run uses the CPU for a while
+
+    @app.post("/v1/shield")
+    async def shield_image(file: UploadFile = File(...), strength: str = Form("standard"),
+                           faces_only: bool = Form(False)):
+        """Protect a photo against AI editing. Nothing else about the image changes;
+        no personal data is removed (use /v1/jobs with shield=true for both)."""
+        from unleak.shield import core as shield_core
+
+        if strength not in shield_core.STRENGTHS:
+            raise HTTPException(422, f"strength must be one of {', '.join(shield_core.STRENGTHS)}")
+        data = await _read(file)
+        if not shield_slot.acquire(blocking=False):
+            metrics["shield_busy"] += 1
+            return JSONResponse({"detail": "Shield is busy; try again shortly or submit a job"},
+                                status_code=503, headers={"Retry-After": "60"})
+        try:
+            done = await run_in_threadpool(
+                shield_core.shield, data, strength=strength, faces_only=faces_only,
+                steps=settings.shield_steps, work_size=settings.shield_work_size,
+                threads=settings.shield_threads)
+        except UnsupportedFile as exc:
+            raise HTTPException(415, str(exc)) from exc
+        except ModelUnavailable as exc:
+            raise HTTPException(503, "Shield is not installed on this server") from exc
+        except shield_core.ShieldError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        finally:
+            shield_slot.release()
+            del data
+        metrics["shielded"] += 1
+        kind = sniff(done.data)
+        return Response(done.data, media_type=MEDIA[kind], headers={
+            "Content-Disposition": f'attachment; filename="shielded.{EXT[kind]}"',
+            "X-Unleak-Shield": _b64json(done.report),
+            "X-Unleak-Shield-Level": done.level,
+            "X-Unleak-Psnr": str(done.psnr_db),
+        })
 
     # ---- Trace ---------------------------------------------------------------
 
