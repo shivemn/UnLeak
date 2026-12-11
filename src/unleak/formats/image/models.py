@@ -18,7 +18,7 @@ from pathlib import Path
 class ModelFile:
     name: str
     url: str
-    sha256: str
+    sha256: str  # empty: not pinned yet; the first download's hash is recorded and enforced after
     licence: str
 
 
@@ -62,12 +62,21 @@ def _sha256(path: Path) -> str:
 _lock = threading.RLock()  # get() may call ensure() while holding it
 
 
-def ensure(key: str, download: bool = True) -> Path:
+def _expected(spec: ModelFile, path: Path) -> str | None:
+    if spec.sha256:
+        return spec.sha256
+    pin = path.with_name(path.name + ".sha256")
+    return pin.read_text().strip() if pin.exists() else None
+
+
+def ensure(key: str, download: bool = True, spec: ModelFile | None = None) -> Path:
     """Path to a verified model file, downloading it if allowed and missing."""
-    spec = MODELS[key]
+    spec = spec or MODELS[key]
     path = model_dir() / spec.name
+    path.parent.mkdir(parents=True, exist_ok=True)
     with _lock:
-        if path.exists() and _sha256(path) == spec.sha256:
+        expected = _expected(spec, path)
+        if path.exists() and expected and _sha256(path) == expected:
             return path
         if not download or os.environ.get("UNLEAK_OFFLINE") == "1":
             raise ModelUnavailable(f"{key} model missing; run `unleak models`")
@@ -79,10 +88,13 @@ def ensure(key: str, download: bool = True) -> Path:
         except OSError as exc:
             tmp.unlink(missing_ok=True)
             raise ModelUnavailable(f"could not download the {key} model: {exc}") from exc
-        if _sha256(tmp) != spec.sha256:
+        got = _sha256(tmp)
+        if expected and got != expected:
             tmp.unlink(missing_ok=True)
             raise ModelUnavailable(f"{key} model failed its checksum; refusing to use it")
         os.replace(tmp, path)
+        if not expected:  # trust on first use: later loads must match this download
+            path.with_name(path.name + ".sha256").write_text(got + "\n")
         return path
 
 
