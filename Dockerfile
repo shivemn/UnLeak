@@ -18,7 +18,8 @@ FROM python:3.12-slim
 ARG SHIELD
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 \
     OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 \
-    UNLEAK_SCRATCH_ROOT=/scratch UNLEAK_MODEL_DIR=/models HF_HOME=/tmp/hf HF_HUB_OFFLINE=1
+    UNLEAK_SCRATCH_ROOT=/scratch UNLEAK_MODEL_DIR=/models HF_HOME=/tmp/hf HF_HUB_OFFLINE=1 \
+    UNLEAK_DATABASE_URL=sqlite:////data/unleak.db
 RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 \
  && rm -rf /var/lib/apt/lists/*
 RUN --mount=type=bind,from=build,source=/wheels,target=/wheels \
@@ -26,10 +27,13 @@ RUN --mount=type=bind,from=build,source=/wheels,target=/wheels \
     pip install --no-cache-dir --no-index --find-links=/wheels "unleak[$extras]" \
  && unleak models $models && chmod -R a+rX /models \
  && useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin unleak \
- && mkdir /scratch && chown unleak /scratch && chmod 700 /scratch
+ && mkdir /scratch && chown unleak /scratch && chmod 700 /scratch \
+ && mkdir /data && chown unleak /data && chmod 700 /data
 # Models are baked in and checksum-verified at build; nothing is fetched at runtime.
 ENV UNLEAK_OFFLINE=1
 USER unleak
+# Job metadata for a single container (Compose uses Postgres instead).
+WORKDIR /data
 EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=3s CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz')"
 CMD ["unleak", "serve", "--host", "0.0.0.0", "--port", "8000"]
