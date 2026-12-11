@@ -11,6 +11,7 @@ import time
 from dataclasses import dataclass, field
 
 from unleak.core.contracts import (
+    IMAGE_KINDS,
     Box,
     Detection,
     Edit,
@@ -57,6 +58,7 @@ class RemoveResult:
     quality: QualityReport
     timings_ms: dict[str, float]
     receipt: dict | None = None  # present when the output was marked with Trace
+    shield: dict | None = None  # Shield's report, when the output was protected
 
     @property
     def sha256(self) -> str:
@@ -163,12 +165,17 @@ def remove(data: bytes, options: JobOptions | None = None, plan: Plan | None = N
     else:
         quality = QualityReport(notes=("structure-preserving edit; untouched content copied",))
     timings = {"detect": (t1 - t0) * 1000, "apply_verify": (t2 - t1) * 1000}
-    rec = None
+    rec = shield_report = None
     options = options or JobOptions()
+    if options.shield and sniff(output).value in IMAGE_KINDS:
+        output, shield_report, note = shield_output(output, options)
+        quality = quality.model_copy(update={"notes": (*quality.notes, note)})
+        timings["shield"] = (time.perf_counter() - t2) * 1000
     if options.trace_to:
+        t3 = time.perf_counter()
         output, rec, note = trace_output(output, options)
         quality = quality.model_copy(update={"notes": (*quality.notes, note)})
-        timings["trace"] = (time.perf_counter() - t2) * 1000
+        timings["trace"] = (time.perf_counter() - t3) * 1000
     return RemoveResult(
         kind=outcome.kind,
         output=output,
@@ -178,6 +185,7 @@ def remove(data: bytes, options: JobOptions | None = None, plan: Plan | None = N
         quality=quality,
         timings_ms=timings,
         receipt=rec,
+        shield=shield_report,
     )
 
 
@@ -191,6 +199,19 @@ def trace_output(output: bytes, options: JobOptions, keyring=None) -> tuple[byte
     note = (f"Trace mark {marked.mark_id:016x} added ({', '.join(marked.layers)} layer"
             f"{'s' if len(marked.layers) > 1 else ''}); every pixel changed slightly, {marked.psnr_db} dB PSNR")
     return marked.data, marked.receipt, note
+
+
+def shield_output(output: bytes, options: JobOptions, steps: int = 30, work_size: int = 512,
+                  threads: int | None = None) -> tuple[bytes, dict, str]:
+    """Protect a redacted image against AI editing (after Verify: it adds no data)."""
+    from unleak.shield import core
+
+    shielded = core.shield(output, strength=options.shield_strength, faces_only=options.shield_faces_only,
+                           steps=steps, work_size=work_size, threads=threads)
+    p = shielded.report["protection"]
+    note = (f"Shield ({options.shield_strength}) added: {shielded.level} protection "
+            f"({p['as_saved']:.2f} as saved, {p['jpeg_75']:.2f} after JPEG 75), {shielded.psnr_db} dB PSNR")
+    return shielded.data, shielded.report, note
 
 
 def audit(data: bytes) -> VerifyReport:

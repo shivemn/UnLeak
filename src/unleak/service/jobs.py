@@ -83,6 +83,8 @@ class JobService:
             self._detect(task.job_id)
         elif task.stage == "apply" and job.state == State.APPLYING.value:
             self._apply(task.job_id)
+        elif task.stage == "shield" and job.state == State.APPLYING.value:
+            self._shield(task.job_id)
 
     def _options(self, job_id: str) -> JobOptions:
         return JobOptions.model_validate_json(self.scratch.read(job_id, "options.json"))
@@ -147,18 +149,39 @@ class JobService:
             self.scratch.write(job_id, "report.json", exc.report.model_dump_json().encode())
             self.fail(job_id, "verification found leaks after redaction")
             return
-        if options.trace_to and kind_is_image(output):
-            from unleak.trace.keys import load_keyring
-
-            output, rec, _ = pipeline.trace_output(output, options, self.keyring or load_keyring())
-            self.scratch.write_json(job_id, "receipt.json", rec)
-        self.scratch.write(job_id, "output.bin", output)
         self.scratch.write(job_id, "report.json", report.model_dump_json().encode())
         self.scratch.write_json(job_id, "summary.json", {
             "edits": len(final_plan.edits), "plan_digest": final_plan.digest(),
             "apply_ms": round((time.perf_counter() - t0) * 1000, 1)})
         # The input is no longer needed: drop it now rather than at expiry.
         (self.scratch._dir(job_id) / "input.bin").unlink(missing_ok=True)
+        if options.shield and kind_is_image(output):
+            # Slow and memory-hungry: its own stage, with its own limits in the worker.
+            self.scratch.write(job_id, "applied.bin", output)
+            self._dispatch(job_id, "shield")
+            return
+        self._finish(job_id, output, options)
+
+    def _shield(self, job_id: str) -> None:
+        options = self._options(job_id)
+        s = self.settings
+        output, shield_report, _ = pipeline.shield_output(
+            self.scratch.read(job_id, "applied.bin"), options, steps=s.shield_steps,
+            work_size=s.shield_work_size, threads=s.shield_threads)
+        self.scratch.write_json(job_id, "shield.json", shield_report)
+        summary = self.scratch.read_json(job_id, "summary.json")
+        summary["shield"] = {k: shield_report[k] for k in ("level", "protection", "psnr_db")}
+        self.scratch.write_json(job_id, "summary.json", summary)
+        self._finish(job_id, output, options)
+        (self.scratch._dir(job_id) / "applied.bin").unlink(missing_ok=True)
+
+    def _finish(self, job_id: str, output: bytes, options: JobOptions) -> None:
+        if options.trace_to and kind_is_image(output):
+            from unleak.trace.keys import load_keyring
+
+            output, rec, _ = pipeline.trace_output(output, options, self.keyring or load_keyring())
+            self.scratch.write_json(job_id, "receipt.json", rec)
+        self.scratch.write(job_id, "output.bin", output)
         self.store.transition(job_id, State.READY, ttl_s=self.settings.ready_ttl_s)
         log.info("job %s ready", job_id)
 
