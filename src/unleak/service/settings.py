@@ -36,3 +36,10 @@ class Settings:
     # one, the service makes a temporary key and marks stop decoding after a restart.
     trace_secret: str = field(default_factory=lambda: _env("TRACE_SECRET", ""))
     trace_previous: str = field(default_factory=lambda: _env("TRACE_PREVIOUS_SECRETS", ""))
+    # Shield runs as its own stage, with more time, memory and threads than the others
+    # (PyTorch maps a lot of address space; a step at 512 px takes seconds on a CPU).
+    shield_steps: int = field(default_factory=lambda: int(_env("SHIELD_STEPS", "24")))
+    shield_work_size: int = field(default_factory=lambda: int(_env("SHIELD_WORK_SIZE", "512")))
+    shield_threads: int = field(default_factory=lambda: int(_env("SHIELD_THREADS", "2")))
+    shield_memory_mb: int = field(default_factory=lambda: int(_env("SHIELD_MEMORY_MB", "6144")))
+    shield_cpu_s: int = field(default_factory=lambda: int(_env("SHIELD_CPU_S", "1200")))

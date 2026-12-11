@@ -21,7 +21,7 @@ from unleak.service.queue import Delivery, StreamQueue
 log = logging.getLogger("unleak.worker")
 
 
-def _limit(memory_mb: int, cpu_s: int) -> None:
+def _limit(memory_mb: int, cpu_s: int, threads: int = 1) -> None:
     try:
         import resource
 
@@ -29,20 +29,21 @@ def _limit(memory_mb: int, cpu_s: int) -> None:
         resource.setrlimit(resource.RLIMIT_CPU, (cpu_s, cpu_s))
     except (ImportError, ValueError, OSError):  # not available on this platform
         pass
-    os.environ.update(OMP_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1", MKL_NUM_THREADS="1")
+    n = str(threads)
+    os.environ.update(OMP_NUM_THREADS=n, OPENBLAS_NUM_THREADS=n, MKL_NUM_THREADS=n)
 
 
-def _child(task_json: str, memory_mb: int, cpu_s: int) -> None:
-    _limit(memory_mb, cpu_s)
+def _child(task_json: str, memory_mb: int, cpu_s: int, threads: int = 1) -> None:
+    _limit(memory_mb, cpu_s, threads)
     from unleak.service.app_state import build_service
 
     service = build_service(inline=True)
     service.handle(TaskMessage.model_validate_json(task_json))
 
 
-def run_isolated(task: TaskMessage, memory_mb: int, cpu_s: int, wall_s: float) -> None:
+def run_isolated(task: TaskMessage, memory_mb: int, cpu_s: int, wall_s: float, threads: int = 1) -> None:
     ctx = mp.get_context("spawn")
-    proc = ctx.Process(target=_child, args=(task.model_dump_json(), memory_mb, cpu_s))
+    proc = ctx.Process(target=_child, args=(task.model_dump_json(), memory_mb, cpu_s, threads))
     proc.start()
     proc.join(wall_s)
     if proc.is_alive():
@@ -79,11 +80,19 @@ def serve(isolate: bool = True) -> None:
             last_reap = time.monotonic()
 
 
+def limits(stage: str, settings) -> tuple[int, int, float, int]:
+    """(memory MB, CPU seconds, wall seconds, threads) for one stage."""
+    if stage == "shield":
+        # CPU time counts every thread, so the CPU limit binds first when threads > 1.
+        return (settings.shield_memory_mb, settings.shield_cpu_s, settings.shield_cpu_s * 1.5,
+                settings.shield_threads)
+    return settings.sandbox_memory_mb, settings.sandbox_cpu_s, settings.sandbox_cpu_s * 1.5, 1
+
+
 def process(service, queue: StreamQueue, d: Delivery, isolate: bool, settings) -> None:
     try:
         if isolate:
-            run_isolated(d.task, settings.sandbox_memory_mb, settings.sandbox_cpu_s,
-                         settings.sandbox_cpu_s * 1.5)
+            run_isolated(d.task, *limits(d.task.stage, settings))
         else:
             service.handle(d.task)
         queue.ack(d)

@@ -247,6 +247,10 @@ class JobOptions(_Model):
     # Trace: add an invisible mark for this recipient and return a signed receipt.
     trace_to: str | None = Field(default=None, max_length=120)
     trace_purpose: str | None = Field(default=None, max_length=200)
+    # Shield: protect the output image against AI editing (applied before any Trace mark).
+    shield: bool = False
+    shield_strength: Literal["light", "standard", "strong"] = "standard"
+    shield_faces_only: bool = False
 
 
 class TaskMessage(_Model):
@@ -254,7 +258,7 @@ class TaskMessage(_Model):
 
     schema_version: int = SCHEMA_VERSION
     job_id: str
-    stage: Literal["parse", "detect", "plan", "apply", "verify", "quick"]
+    stage: Literal["parse", "detect", "plan", "apply", "shield", "verify", "quick"]
     attempt: int = 1
     trace_id: str = ""
 
