@@ -10,6 +10,7 @@ import numpy as np
 
 from unleak.core.contracts import IMAGE_KINDS, FileKind
 from unleak.core.sniff import UnsupportedFile, sniff
+from unleak.formats.image.rewrite import add_delta, display_rgb8, write_like
 from unleak.trace import payload, receipt, spread, trustmark_layer
 from unleak.trace.keys import Keyring
 
@@ -23,61 +24,6 @@ class TraceError(RuntimeError):
 
 def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
-
-
-def _display_rgb8(data: bytes):
-    from unleak.formats.image.raster import decode, to_display_rgb8
-
-    kind = sniff(data)
-    if kind.value not in IMAGE_KINDS:
-        raise UnsupportedFile("Trace marks images; this file is not one")
-    r = decode(data, kind)
-    return r, to_display_rgb8(r)
-
-
-def _apply_delta(r, delta_display: np.ndarray) -> np.ndarray:
-    """Add a luminance change (displayed orientation) to the stored pixels."""
-    from unleak.formats.image.raster import unorient
-
-    d = unorient(delta_display, r.orientation)
-    wide = np.int32 if r.pixels.dtype == np.uint16 else np.int16  # integer maths: much faster than float
-    scale = 257.0 if r.pixels.dtype == np.uint16 else 1.0
-    hi = 65535 if r.pixels.dtype == np.uint16 else 255
-    px = r.pixels.astype(wide)
-    if px.ndim == 2:
-        px += np.round((d.mean(axis=2) if d.ndim == 3 else d) * scale).astype(wide)
-    else:
-        px[..., :3] += np.round((d if d.ndim == 3 else d[..., None]) * scale).astype(wide)
-    np.clip(px, 0, hi, out=px)
-    return px.astype(r.pixels.dtype)
-
-
-def _write(r, pixels: np.ndarray, original: bytes) -> bytes:
-    """Same format as the input. JPEGs keep their quantisation tables and chroma
-    subsampling; other formats are written losslessly."""
-    from PIL import Image
-
-    from unleak.formats.image.raster import encode, orientation_exif
-
-    if r.kind is FileKind.JPEG:
-        with Image.open(io.BytesIO(original)) as src:
-            from PIL import JpegImagePlugin
-
-            qtables = src.quantization
-            try:
-                subsampling = JpegImagePlugin.get_sampling(src)
-            except Exception:  # noqa: BLE001
-                subsampling = 0
-        mode = "L" if pixels.ndim == 2 else "RGB"
-        out = io.BytesIO()
-        kwargs = {"icc_profile": r.icc} if r.icc else {}
-        if r.orientation != 1:
-            kwargs["exif"] = orientation_exif(r.orientation)
-        Image.fromarray(pixels[..., :3] if pixels.ndim == 3 else pixels, mode).save(
-            out, "JPEG", qtables=qtables, subsampling=max(subsampling, 0), optimize=True, **kwargs)
-        return out.getvalue()
-    data, _ = encode(r, pixels)
-    return data
 
 
 def _quick_view(data: bytes) -> np.ndarray:
@@ -95,7 +41,7 @@ def _quick_view(data: bytes) -> np.ndarray:
             if factor > 1:
                 im.draft("RGB", (w // factor, h // factor))
             return np.asarray(ImageOps.exif_transpose(im).convert("RGB"))
-    return _display_rgb8(data)[1]
+    return display_rgb8(data, "Trace marks images; this file is not one")[1]
 
 
 @dataclass
@@ -114,7 +60,7 @@ def mark(data: bytes, keyring: Keyring, *, recipient: str | None = None, purpose
     if not recipient and not label_sha256:
         raise ValueError("a recipient or a label hash is required")
     keys = keyring.current
-    r, view = _display_rgb8(data)
+    r, view = display_rgb8(data, "Trace marks images; this file is not one")
     mark_id = payload.new_mark_id()
     layers = []
 
@@ -130,8 +76,8 @@ def mark(data: bytes, keyring: Keyring, *, recipient: str | None = None, purpose
     code = payload.encode(mark_id, keys.mac_key)
     delta = spread.embed_delta(view, keys.spread_key, code)[..., None] + delta_tm
     layers.append("keyed")
-    pixels = _apply_delta(r, delta.astype(np.float32))
-    out = _write(r, pixels, data)
+    pixels = add_delta(r, delta.astype(np.float32))
+    out = write_like(r, pixels, data)
 
     # Read it back before handing it over: a mark that cannot be read is no mark.
     got = spread.decode(_quick_view(out), keys.spread_key, keys.mac_key)
