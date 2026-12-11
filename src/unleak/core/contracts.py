@@ -251,6 +251,8 @@ class JobOptions(_Model):
     shield: bool = False
     shield_strength: Literal["light", "standard", "strong"] = "standard"
     shield_faces_only: bool = False
+    # Shield the image as it is, without detecting or removing anything (implies shield).
+    shield_only: bool = False
 
 
 class TaskMessage(_Model):

@@ -15,7 +15,7 @@ import logging
 import time
 
 from unleak import pipeline
-from unleak.core.contracts import JobMode, JobOptions, Plan, TaskMessage
+from unleak.core.contracts import IMAGE_KINDS, JobMode, JobOptions, Plan, TaskMessage
 from unleak.core.sniff import UnsupportedFile, sniff
 from unleak.service.scratch import Scratch
 from unleak.service.settings import Settings
@@ -48,6 +48,9 @@ class JobService:
         self.scratch = scratch
         self.queue = queue  # None means stages run inline in the calling process
         self.keyring = keyring  # Trace keys; None loads them from the environment
+        # Worker children run follow-on stages in-process, except Shield: it goes back to
+        # the queue so the worker can start it with its own, larger limits.
+        self.handoff = None
 
     # ---- intake -------------------------------------------------------------
 
@@ -56,10 +59,21 @@ class JobService:
             kind = sniff(data)
         except UnsupportedFile as exc:
             raise JobError(str(exc)) from exc
+        if options.shield_only and kind.value not in IMAGE_KINDS:
+            raise JobError("Shield protects images only")
         job = self.store.create(kind.value, options.mode.value, len(data))
         self.scratch.create(job.id)
-        self.scratch.write(job.id, "input.bin", data)
         self.scratch.write(job.id, "options.json", options.model_dump_json().encode())
+        if options.shield_only:
+            # Nothing to detect or remove: straight to the shield stage.
+            self.scratch.write(job.id, "applied.bin", data)
+            self.scratch.write_json(job.id, "summary.json", {"edits": 0})
+            for state in (State.DETECTING, State.PLANNED, State.APPLYING):
+                self.store.transition(job.id, state, ttl_s=self.settings.review_ttl_s)
+            self._dispatch(job.id, "shield")
+            log.info("job %s accepted kind=%s bytes=%d shield only", job.id, kind.value, len(data))
+            return job.id
+        self.scratch.write(job.id, "input.bin", data)
         self.store.transition(job.id, State.DETECTING, ttl_s=self.settings.review_ttl_s)
         self._dispatch(job.id, "detect")
         log.info("job %s accepted kind=%s bytes=%d", job.id, kind.value, len(data))
@@ -67,7 +81,9 @@ class JobService:
 
     def _dispatch(self, job_id: str, stage: str) -> None:
         task = TaskMessage(job_id=job_id, stage=stage)  # type: ignore[arg-type]
-        if self.queue is None:
+        if self.queue is None and stage == "shield" and self.handoff is not None:
+            self.handoff.publish(task)
+        elif self.queue is None:
             self.handle(task)
         else:
             self.queue.publish(task)
@@ -163,11 +179,21 @@ class JobService:
         self._finish(job_id, output, options)
 
     def _shield(self, job_id: str) -> None:
+        from unleak.formats.image.models import ModelUnavailable
+        from unleak.shield.core import ShieldError
+
         options = self._options(job_id)
         s = self.settings
-        output, shield_report, _ = pipeline.shield_output(
-            self.scratch.read(job_id, "applied.bin"), options, steps=s.shield_steps,
-            work_size=s.shield_work_size, threads=s.shield_threads)
+        try:
+            output, shield_report, _ = pipeline.shield_output(
+                self.scratch.read(job_id, "applied.bin"), options, steps=s.shield_steps,
+                work_size=s.shield_work_size, threads=s.shield_threads)
+        except ModelUnavailable:
+            self.fail(job_id, "Shield is not installed on this server")  # retrying will not help
+            return
+        except ShieldError as exc:
+            self.fail(job_id, str(exc))
+            return
         self.scratch.write_json(job_id, "shield.json", shield_report)
         summary = self.scratch.read_json(job_id, "summary.json")
         summary["shield"] = {k: shield_report[k] for k in ("level", "protection", "psnr_db")}

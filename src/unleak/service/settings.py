@@ -37,9 +37,10 @@ class Settings:
     trace_secret: str = field(default_factory=lambda: _env("TRACE_SECRET", ""))
     trace_previous: str = field(default_factory=lambda: _env("TRACE_PREVIOUS_SECRETS", ""))
     # Shield runs as its own stage, with more time, memory and threads than the others
-    # (PyTorch maps a lot of address space; a step at 512 px takes seconds on a CPU).
-    shield_steps: int = field(default_factory=lambda: int(_env("SHIELD_STEPS", "24")))
-    shield_work_size: int = field(default_factory=lambda: int(_env("SHIELD_WORK_SIZE", "512")))
+    # (PyTorch maps a lot of address space; one step at 384 px takes about 3 to 6 s on
+    # two cores). Defaults keep a run to a few minutes on a 2-core host.
+    shield_steps: int = field(default_factory=lambda: int(_env("SHIELD_STEPS", "20")))
+    shield_work_size: int = field(default_factory=lambda: int(_env("SHIELD_WORK_SIZE", "384")))
     shield_threads: int = field(default_factory=lambda: int(_env("SHIELD_THREADS", "2")))
     shield_memory_mb: int = field(default_factory=lambda: int(_env("SHIELD_MEMORY_MB", "6144")))
     shield_cpu_s: int = field(default_factory=lambda: int(_env("SHIELD_CPU_S", "1200")))
