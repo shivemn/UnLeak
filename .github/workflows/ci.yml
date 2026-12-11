@@ -19,7 +19,9 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
           cache: pip
-      - run: pip install -e ".[server,dev]"
+      # CPU-only PyTorch for Shield (the default wheel pulls in CUDA libraries).
+      - run: pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - run: pip install -e ".[server,dev,shield]"
       - run: ruff check src tests
       - run: pytest -q
 

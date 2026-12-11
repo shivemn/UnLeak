@@ -20,6 +20,11 @@ x-app: &app
     # rotating, move the old one to UNLEAK_TRACE_PREVIOUS_SECRETS.
     UNLEAK_TRACE_SECRET: ${UNLEAK_TRACE_SECRET:?set UNLEAK_TRACE_SECRET}
     UNLEAK_TRACE_PREVIOUS_SECRETS: ${UNLEAK_TRACE_PREVIOUS_SECRETS:-}
+    # Shield: steps and working size trade protection against time (a few minutes per
+    # photo on two cores at the defaults). It runs in the worker, never in the API.
+    UNLEAK_SHIELD_STEPS: ${UNLEAK_SHIELD_STEPS:-20}
+    UNLEAK_SHIELD_WORK_SIZE: ${UNLEAK_SHIELD_WORK_SIZE:-384}
+    UNLEAK_SHIELD_THREADS: ${UNLEAK_SHIELD_THREADS:-2}
   volumes:
     - scratch:/scratch
   tmpfs:
@@ -40,8 +45,8 @@ services:
     command: ["unleak", "worker"]
     deploy:
       replicas: 1   # 2 OCPU / 12 GB: one worker beside the API; raise on bigger hosts
-    cpus: 1.0
-    mem_limit: 4g
+    cpus: 2.0       # shares the cores with the API; Shield uses two threads
+    mem_limit: 6g   # Shield (PyTorch and a VAE) needs about 2 GB on top of the other stages
 
   postgres:
     image: postgres:16-alpine

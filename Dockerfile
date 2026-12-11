@@ -1,22 +1,30 @@
 # One image for the API and the workers. ARM64 (Oracle A1) and x86-64 both work.
+# SHIELD=0 leaves out Shield (PyTorch, diffusers and its encoders: about 1.5 GB).
+ARG SHIELD=1
+
 FROM python:3.12-slim AS build
+ARG SHIELD
 # jpeglib builds from source on ARM64 (Oracle A1): it needs a compiler.
 RUN apt-get update && apt-get install -y --no-install-recommends build-essential \
  && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 COPY pyproject.toml README.md LICENSE ./
 COPY src ./src
-RUN pip wheel --no-cache-dir --wheel-dir /wheels ".[server]"
+RUN extras=server; [ "$SHIELD" = 1 ] && extras=server,shield; \
+    pip wheel --no-cache-dir --wheel-dir /wheels \
+      --extra-index-url https://download.pytorch.org/whl/cpu ".[$extras]"
 
 FROM python:3.12-slim
+ARG SHIELD
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 \
     OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 \
-    UNLEAK_SCRATCH_ROOT=/scratch UNLEAK_MODEL_DIR=/models
+    UNLEAK_SCRATCH_ROOT=/scratch UNLEAK_MODEL_DIR=/models HF_HOME=/tmp/hf HF_HUB_OFFLINE=1
 RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 \
  && rm -rf /var/lib/apt/lists/*
 RUN --mount=type=bind,from=build,source=/wheels,target=/wheels \
-    pip install --no-cache-dir --no-index --find-links=/wheels "unleak[server]" \
- && unleak models && chmod -R a+rX /models \
+    extras=server; models=""; [ "$SHIELD" = 1 ] && extras=server,shield && models=--shield; \
+    pip install --no-cache-dir --no-index --find-links=/wheels "unleak[$extras]" \
+ && unleak models $models && chmod -R a+rX /models \
  && useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin unleak \
  && mkdir /scratch && chown unleak /scratch && chmod 700 /scratch
 # Models are baked in and checksum-verified at build; nothing is fetched at runtime.
