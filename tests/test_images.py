@@ -10,7 +10,6 @@ import numpy as np
 import pytest
 
 pytest.importorskip("cv2")
-pytest.importorskip("jpeglib")
 pytest.importorskip("rapidocr_onnxruntime")
 pytest.importorskip("skimage")
 
@@ -85,6 +84,10 @@ def test_box_maps_back_to_the_same_pixels(o):
 
 # ---- JPEG block editing ----------------------------------------------------------
 
+needs_jpeglib = pytest.mark.skipif(not jpeg.available(), reason="jpeglib has no Linux ARM64 build")
+
+
+@needs_jpeglib
 @pytest.mark.parametrize("subsampling", [0, 1, 2])
 def test_jpeg_untouched_blocks_are_bit_identical(subsampling):
     rng = np.random.default_rng(3)
@@ -103,6 +106,16 @@ def test_jpeg_untouched_blocks_are_bit_identical(subsampling):
     assert a.size == b.size and a.quantization == b.quantization
     inside = np.asarray(b.convert("L"))[rect[1] + 6:rect[3] - 6, rect[0] + 6:rect[2] - 6]
     assert inside.mean() < 30  # filled (block edges may ring slightly)
+
+
+def test_jpeg_without_jpeglib_is_reencoded_and_says_so(monkeypatch):
+    monkeypatch.setattr(jpeg, "available", lambda: False)
+    sample = ci.jpeg_photo(orientation=6)
+    result = pipeline.remove(sample.data)
+    assert result.verify.clean and result.quality.untouched_identical is False
+    assert any("needs jpeglib" in n for n in result.quality.notes)
+    out = Image.open(io.BytesIO(result.output))
+    assert out.size == Image.open(io.BytesIO(sample.data)).size and dict(out.getexif()) == {0x0112: 6}
 
 
 def test_jpeg_metadata_stripped_profile_and_orientation_kept():
@@ -131,7 +144,7 @@ def test_photo_face_plate_and_phone_removed(orientation):
     assert result.verify.clean
     assert {EntityType.FACE, EntityType.PHONE} <= _entities(result)
     assert EntityType.PLATE in _entities(result) or EntityType.VEHICLE in _entities(result)
-    assert result.quality.untouched_identical
+    assert result.quality.untouched_identical is jpeg.available()
     text = _ocr_text(result.output)
     assert "98765" not in text and "MH12" not in text.upper()
     from unleak.formats.image.raster import to_display_rgb8

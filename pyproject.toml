@@ -37,8 +37,9 @@ server = [
   "redis>=5.0",
   "unleak[image,trace]",
 ]
-# Photos, screenshots and ID copies. jpeglib has no ARM64 wheel and builds from
-# source there (needs a C compiler).
+# Photos, screenshots and ID copies. jpeglib (block-level JPEG editing) has no
+# Linux ARM64 wheel and its source package does not build, so it is left out
+# there and JPEGs are re-encoded at quality 95 instead (the quality report says so).
 image = [
   "numpy>=1.26",
   "scipy>=1.11",
@@ -46,7 +47,7 @@ image = [
   "onnxruntime>=1.17",
   "rapidocr-onnxruntime>=1.2.3",
   "open-image-models>=0.6",
-  "jpeglib>=1.0.2",
+  "jpeglib>=1.0.2; platform_machine != 'aarch64'",
   "tifffile>=2024.1",
   "pillow>=10.1",
   "pillow-heif>=0.16",

@@ -4,7 +4,7 @@ ARG SHIELD=1
 
 FROM python:3.12-slim AS build
 ARG SHIELD
-# jpeglib builds from source on ARM64 (Oracle A1): it needs a compiler.
+# A compiler, for the few dependencies that build from source on ARM64 (Oracle A1).
 RUN apt-get update && apt-get install -y --no-install-recommends build-essential \
  && rm -rf /var/lib/apt/lists/*
 WORKDIR /src

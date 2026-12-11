@@ -13,7 +13,9 @@ the parts nobody asked to change. Instead:
    to bit-identical pixels.
 
 Grayscale and YCbCr JPEGs are edited this way. CMYK/YCCK files fall back to a
-high-quality re-encode, and the quality report says so.
+high-quality re-encode, and the quality report says so. So does every JPEG where
+jpeglib is not installed: it has no Linux ARM64 wheel, and its source package
+cannot be built (it ships without its C headers).
 """
 
 from __future__ import annotations
@@ -39,6 +41,14 @@ class NotBlockEditable(ValueError):
     pass
 
 
+def available() -> bool:
+    try:
+        import jpeglib  # noqa: F401
+    except ImportError:
+        return False
+    return True
+
+
 def _scratch_dir() -> str | None:
     return os.environ.get("UNLEAK_TMPDIR") or ("/dev/shm" if os.path.isdir("/dev/shm") else None)  # noqa: S108
 
@@ -60,6 +70,8 @@ def edit(
 ) -> tuple[bytes, int]:
     """Apply ``paint`` (which edits an RGB/L array in place) and re-encode only the
     blocks inside ``rects``. Returns the new file and how many blocks changed."""
+    if not available():
+        raise NotBlockEditable("jpeglib is not installed")
     import jpeglib
 
     rects = [r for r in rects if r[2] > r[0] and r[3] > r[1]]
@@ -167,7 +179,10 @@ def reencode(data: bytes, paint: Callable[[np.ndarray], None], orientation: int 
 
 
 def block_diff(a: bytes, b: bytes) -> tuple[int, int]:
-    """(blocks that differ, total blocks) between two JPEGs' coefficients."""
+    """(blocks that differ, total blocks) between two JPEGs' coefficients; (-1, -1)
+    if they cannot be compared."""
+    if not available():
+        return -1, -1
     import jpeglib
 
     with tempfile.TemporaryDirectory(dir=_scratch_dir()) as tmp:
