@@ -8,6 +8,10 @@ It also checks files that someone else has already redacted, and repairs the usu
 mistakes: text left under a drawn box, white or invisible text, old versions kept
 inside the PDF, comments, form fields, attachments and scripts.
 
+For photos you have to share, Unleak can also make AI editors (face swaps,
+"undressing" apps, inpainting) fail on the image (Shield), and mark each copy
+so a leaked one can be traced to its recipient (Trace).
+
 Unleak is free, open source (AGPL-3.0) and keeps nothing. Files exist only while
 they are being processed, in memory-backed scratch space, and are destroyed when
 you download the result or when the job expires.
@@ -29,8 +33,7 @@ Indian identifiers are first class: Aadhaar (Verhoeff check), Aadhaar VID, PAN
 voter ID, plus cards (Luhn), phone numbers, email addresses and one-time passwords.
 Masked Aadhaar (`XXXX XXXX 1234`) is supported.
 
-Not yet: scanned PDFs, video and audio, and the image protection that makes AI
-editors refuse a photo. These are the next phases.
+Not yet: scanned PDFs, and video and audio. These are the next phases.
 
 ### Images
 
@@ -79,10 +82,44 @@ should not, Unleak reads the mark and your receipt says whose copy it was.
   intimate-image complaints within 2 hours) and StopNCII guidance. The suspect
   image is left out unless you ask for a preview.
 
+### Shield: make a photo resist AI editing
+
+Most open AI image editors, and many apps built on them, start by passing the
+photo through a Stable Diffusion VAE encoder, edit the result, and decode it.
+Shield adds a small change, chosen by gradient descent, that moves the photo's
+encoding towards a meaningless pattern (an encoder attack, after Salman et al.,
+PhotoGuard, 2023). An editor then works on that pattern rather than the
+person, and its edits come out smeared, grey or patterned instead of a
+convincing fake.
+
+- **Survives uploads.** Each step optimises through a random JPEG
+  recompression (a differentiable JPEG), a rescale, or noise (expectation over
+  transformation), so the protection survives what platforms do to a photo.
+- **Hidden in texture.** The change is bounded per pixel (light 6, standard 10,
+  strong 16 levels on average) and follows local contrast: up to 1.6x in hair
+  and foliage, down to 0.4x in skin and sky. `--faces-only` protects faces
+  fully and leaves the rest almost untouched.
+- **Measured, not assumed.** Every run reports how far the saved file's
+  encoding moved towards the target (0 none, 1 full) as saved, after JPEG 75,
+  and at half size, plus PSNR. `--check` adds the VAE's own reconstruction.
+- **Same file back.** Format, size, bit depth, orientation, colour profile,
+  alpha and JPEG quantisation tables are kept. With Trace, the photo is
+  shielded first and marked after, so the receipt matches the delivered file.
+  Shield-only jobs remove nothing; `--shield` on `redact` does both.
+- **Ensembles.** `--encoder sd --encoder sdxl` attacks the SD 1.x/2.x and SDXL
+  VAEs together, which transfers better to editors Shield never saw.
+
+It is slow on a CPU. With a 12 MP photo on a 4-vCPU x86 VM, one step costs about
+5 s at 384 px on 2 threads (the service default: 20 steps, about 2 minutes) or
+at 512 px on 4 threads (the CLI default: 30 steps, about 2.5 minutes), plus
+about 12 s to measure the result. The service runs Shield as its own job stage
+with its own memory and CPU limits, never inside the API process.
+
 ## Quick start
 
 ```bash
 pip install -e ".[server,dev]"   # [image] comes with [server]
+pip install -e ".[shield]"       # optional: PyTorch and diffusers for Shield
 
 unleak redact statement.pdf              # writes statement.redacted.pdf, verified
 unleak redact notes.docx --review        # confirm each item first
@@ -92,6 +129,11 @@ unleak verify someone-elses.pdf --fix    # repair a PDF's hidden leaks
 unleak redact holiday.jpg                # faces, plates, signs, GPS
 unleak redact aadhaar.jpg --mode id_copy --stamp "HDFC Bank KYC"
 unleak models                            # fetch the face and plate models once
+
+unleak models --shield                   # Shield's encoders (needs unleak[shield])
+unleak shield me.jpg                     # protect against AI editing -> me.shielded.jpg
+unleak shield me.jpg --faces-only --strength strong --check
+unleak redact holiday.jpg --shield       # redact, then shield what is left
 
 unleak trace mark aadhaar.jpg --to "HDFC Bank" --purpose "KYC"   # + .receipt.json
 unleak redact aadhaar.jpg --mode id_copy --stamp "HDFC Bank KYC" --trace-to "HDFC Bank"
@@ -163,7 +205,7 @@ client -> Caddy (TLS, size limits, no access logs)
 | Method | Path | Purpose |
 | --- | --- | --- |
 | POST | `/v1/quick` | Redact a small file in one request; held in memory only |
-| POST | `/v1/jobs` | Start a job (`mode=auto` or `review`) |
+| POST | `/v1/jobs` | Start a job (`mode=auto` or `review`; `shield=true` to also protect an image) |
 | GET | `/v1/jobs/{id}` | State, and a signed download link once ready |
 | GET | `/v1/jobs/{id}/detections` | Masked previews for review |
 | POST | `/v1/jobs/{id}/approve` | Apply, optionally keeping some items (`{"keep": [2]}`) |
@@ -171,6 +213,7 @@ client -> Caddy (TLS, size limits, no access logs)
 | GET | `/v1/jobs/{id}/download` | The result, once |
 | DELETE | `/v1/jobs/{id}` | Destroy now |
 | POST | `/v1/verify` | Check a file redacted elsewhere |
+| POST | `/v1/shield` | Protect a photo against AI editing (`strength`, `faces_only`); returns a job |
 | POST | `/v1/trace/mark` | Mark an image for a recipient; receipt in `X-Unleak-Receipt` |
 | POST | `/v1/trace/decode` | Read a suspect copy's mark; match it against receipts |
 | POST | `/v1/trace/evidence` | Evidence report (PDF) with takedown templates |
@@ -183,9 +226,12 @@ client -> Caddy (TLS, size limits, no access logs)
 | YuNet (OpenCV Zoo) | Faces | MIT |
 | open-image-models YOLOv9-t 640 | Number plates (stopgap) | MIT; YOLOv9 lineage GPL-3.0 |
 | PP-OCRv3 via RapidOCR | Text in images | Apache-2.0 |
+| sd-vae-ft-mse (Stability AI) | Shield: the SD 1.x/2.x encoder | MIT |
+| sdxl-vae-fp16-fix | Shield: the SDXL encoder (optional) | MIT |
 
-Downloaded once by `unleak models`, pinned by SHA-256, and baked into the
-container image at build time, so nothing is fetched while a job runs.
+Downloaded once by `unleak models` (`--shield` for the encoders), checked by
+SHA-256, and baked into the container image at build time, so nothing is
+fetched while a job runs.
 
 ## Deploying
 
@@ -200,6 +246,10 @@ Lose it and existing marks can no longer be read; leak it and others can read
 and forge marks. To rotate, set a new one and move the old one to
 `UNLEAK_TRACE_PREVIOUS_SECRETS`.
 
+The image includes Shield (PyTorch CPU and both encoders, about 1.5 GB more).
+Build with `docker build --build-arg SHIELD=0 .` to leave it out; `/v1/shield`
+jobs then fail with "Shield is not installed on this server".
+
 On Oracle Always Free, convert the account to pay-as-you-go (still free within the
 limits) so idle instances are not reclaimed.
 
@@ -207,6 +257,7 @@ limits) so idle instances are not reclaimed.
 
 ```bash
 pytest -q                     # unit, property, format, service and API tests
+                              # (Shield's tests skip without unleak[shield])
 ruff check src tests
 python scripts/bench.py       # timings on the synthetic corpus
 ```
@@ -216,6 +267,22 @@ contain valid-looking but invented identifiers. Never add real documents to the
 repository.
 
 ## Known limits
+
+- Shield raises the cost of a convincing fake; it does not make one impossible.
+  Published work shows such protections can be weakened by purification
+  (strong JPEG, upscaling, diffusion-based denoising; Hönig et al., 2024) and
+  transfer only partly to editors built on other encoders (Flux, closed
+  services). Treat it as one layer, with Trace and with sharing less.
+- Shield has been tested here only with randomly initialised VAEs of the same
+  architecture (same code path and cost), because the real weights could not be
+  downloaded in the build environment. Its effect on real editors is unmeasured:
+  run `scripts/shield_eval.py` with `unleak models --shield` and an img2img model.
+- Shield's encoder weights are not pinned in the code yet: the first download's
+  SHA-256 is recorded beside the file and enforced from then on (trust on first
+  use). Pin them in `shield/surrogate.py` once checked against the publishers'.
+- Shield works at 384 to 512 px and scales its change up to full size, so on
+  large photos the change is smooth and a careful look can find it in flat areas
+  (about 33 dB PSNR at the standard strength). Light is less visible and weaker.
 
 - Trace: the TrustMark layer is integrated but untested here (it needs PyTorch
   and Adobe's model host); so is the keyed layer's resistance to TrustMark's
