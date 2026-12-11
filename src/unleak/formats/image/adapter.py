@@ -237,6 +237,10 @@ class ImageAdapter:
         if a.size != b.size:
             return QualityReport(untouched_identical=False, notes=(*notes, "resolution changed"))
         if kind_in is FileKind.JPEG and kind_out is FileKind.JPEG:
+            if not jpeg.available():
+                notes.append("re-encoded at quality 95: block-level JPEG editing needs jpeglib, "
+                             "which is not installed (it has no Linux ARM64 build)")
+                return QualityReport(untouched_identical=False, notes=tuple(notes))
             changed, total = jpeg.block_diff(original, output)
             budget = _jpeg_block_budget(original, plan)
             ok = 0 <= changed <= budget

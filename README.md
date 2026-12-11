@@ -300,6 +300,10 @@ repository.
 - Images: text much smaller than about 1/100 of the image's long side can be
   missed by OCR at 1280 px. Review mode shows what was found before anything is
   applied.
+- Images: on Linux ARM64 (including Oracle A1) JPEGs are re-encoded at quality
+  95 instead of edited block by block, because jpeglib publishes no ARM64 wheel
+  and its source package does not build (its C headers are missing). The
+  quality report says so. Other formats are unaffected.
 - Images: CMYK JPEGs are re-encoded at quality 95 (noted in the quality report);
   multi-page TIFFs are refused.
 
