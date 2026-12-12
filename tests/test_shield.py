@@ -266,6 +266,10 @@ def test_loads_a_vae_with_old_attention_names(tmp_path, monkeypatch):
 
     monkeypatch.setenv("UNLEAK_MODEL_DIR", str(tmp_path))
     monkeypatch.setenv("UNLEAK_OFFLINE", "1")
+    # The real entry is pinned to the real weights; this stand-in is pinned on first use.
+    from dataclasses import replace
+
+    monkeypatch.setitem(surrogate.SURROGATES, "sd", replace(surrogate.SURROGATES["sd"], sha256=""))
     vae = _tiny_vae()
     folder = tmp_path / "shield-sd-vae"
     vae.save_pretrained(folder)
