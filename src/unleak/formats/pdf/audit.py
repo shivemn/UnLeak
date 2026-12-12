@@ -13,6 +13,9 @@ how long it is, never what it says. Checks:
 * how much a box's width reveals about the length of what it hides
 * identifiers still visible in the text (optional)
 * known redacted values, searched with a second, independent parser
+* scanned pages: identifiers, faces and QR codes still visible in the pixels
+  (read with OCR), known values found there, and OCR text layers holding words
+  the page no longer shows
 """
 
 from __future__ import annotations
@@ -35,6 +38,7 @@ from unleak.core.contracts import (
     mask,
 )
 from unleak.core.pii.engine import detect_text
+from unleak.formats.pdf import scan
 from unleak.formats.pdf.textlayer import page_text, part_name
 
 _OVERLAY_MIN_AREA = 4.0
@@ -73,7 +77,20 @@ def _is_white(color: tuple[float, ...] | None) -> bool:
     return bool(color) and all(c >= 0.95 for c in color)
 
 
-def _audit_text(page: pymupdf.Page, overlays: list[tuple[Box, int]]) -> list[Finding]:
+def _ocr_layer_matches(text: str, seen: str) -> bool | None:
+    """Whether invisible text repeats what OCR sees on the scan (``seen``, compacted);
+    None if it has no words long enough to judge. Words are matched inside the page's
+    text, because OCR often runs neighbouring words together."""
+    words = scan.norm_words(text)
+    if not words:
+        return None
+    return sum(w in seen for w in words) >= 0.8 * len(words)
+
+
+def _audit_text(page: pymupdf.Page, overlays: list[tuple[Box, int]],
+                seen: str | None = None) -> list[Finding]:
+    """``seen``: words OCR reads on this page if it is a scan. An invisible OCR layer
+    that repeats them is expected; one holding words the scan no longer shows is a leak."""
     findings: list[Finding] = []
     part = part_name(page.number + 1)
     page_box = _box(page.rect)
@@ -88,6 +105,12 @@ def _audit_text(page: pymupdf.Page, overlays: list[tuple[Box, int]]) -> list[Fin
         hidden_reason = None
         if span.get("type") == 3:
             hidden_reason = "invisible text (render mode 3, typical of OCR layers)"
+            if seen is not None:
+                matches = _ocr_layer_matches(text, seen)
+                if matches is None:
+                    continue
+                hidden_reason = None if matches else \
+                    "OCR text layer holds words the scanned page no longer shows"
         elif (span.get("opacity") or 1.0) <= 0.01:
             hidden_reason = "fully transparent text"
         elif not sbox.intersects(page_box):
@@ -167,10 +190,15 @@ def _image_pixels_intact(doc: pymupdf.Document, page: pymupdf.Page, obox: Box) -
         # Map the overlay into the image's pixel grid.
         sx = pix.width / max(ibox.width, 1e-6)
         sy = pix.height / max(ibox.height, 1e-6)
-        x0 = int(max(obox.x0, ibox.x0) - ibox.x0) * sx
-        x1 = int(min(obox.x1, ibox.x1) - ibox.x0) * sx
-        y0 = int(max(obox.y0, ibox.y0) - ibox.y0) * sy
-        y1 = int(min(obox.y1, ibox.y1) - ibox.y0) * sy
+        x0 = (max(obox.x0, ibox.x0) - ibox.x0) * sx  # scale first: rounding points first is
+        x1 = (min(obox.x1, ibox.x1) - ibox.x0) * sx  # off by several pixels on a 200 dpi scan
+        y0 = (max(obox.y0, ibox.y0) - ibox.y0) * sy
+        y1 = (min(obox.y1, ibox.y1) - ibox.y0) * sy
+        # Stay off the edges: a redaction blanks pixels whose centres fall inside the
+        # box, so a ring of untouched pixels along its border is expected.
+        ix, iy = max(2.0, (x1 - x0) * 0.1), max(2.0, (y1 - y0) * 0.1)
+        if x1 - x0 > 2 * ix and y1 - y0 > 2 * iy:
+            x0, x1, y0, y1 = x0 + ix, x1 - ix, y0 + iy, y1 - iy
         values = set()
         n = pix.n
         samples = pix.samples
@@ -327,13 +355,39 @@ def _bio(data: bytes):
     return BytesIO(data)
 
 
+def _audit_scan(page: pymupdf.Page, secrets: list[str],
+                pii_severity: Severity) -> tuple[list[Finding], str | None]:
+    """Read a scanned page's pixels: what is still visible on it, and the words seen."""
+    part = scan.part_name(page.number + 1)
+    if not scan.available():
+        return [Finding(type=FindingType.REMAINING_PII, severity=Severity.HIGH, location=Location(part=part),
+                        detail="scanned page not checked: OCR needs unleak[image]")], None
+    read = scan.read(page)
+    findings = [Finding(type=FindingType.REMAINING_PII, severity=pii_severity,
+                        location=Location(part=part, box=h.box),
+                        detail=f"visible {h.entity.value} on a scanned page", preview=h.preview)
+                for h in read.hits]
+    for value in secrets:
+        c = scan.compact(value)
+        if len(c) >= 6 and c in read.text:
+            findings.append(Finding(
+                type=FindingType.REMAINING_PII, severity=Severity.CRITICAL, location=Location(part=part),
+                detail="a redacted value can still be read on the scanned page (OCR)",
+                preview=mask(value), recovered_length=len(value)))
+    return findings, read.text
+
+
 def audit_pdf(data: bytes, secrets: list[str] | None = None, pii_severity: Severity = Severity.INFO) -> VerifyReport:
     findings: list[Finding] = []
     with pymupdf.open(stream=data, filetype="pdf") as doc, pikepdf.open(_bio(data)) as pk:
         final_words: set[str] = set()
         for page in doc:
             overlays = _overlays(page)
-            findings += _audit_text(page, overlays)
+            seen = None
+            if scan.is_scanned(page):
+                scan_findings, seen = _audit_scan(page, secrets or [], pii_severity)
+                findings += scan_findings
+            findings += _audit_text(page, overlays, seen)
             findings += _audit_annotations(page)
             findings += _audit_images(doc, page, overlays)
             findings += _length_leaks(page, overlays)
