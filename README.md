@@ -21,6 +21,7 @@ you download the result or when the job expires.
 | Format | Find and remove | Check someone else's redaction |
 | --- | --- | --- |
 | PDF (text) | Page text, comments, form values; metadata, XMP, attachments, JavaScript and old revisions removed | Text or images under boxes, unapplied redactions, hidden text, old revisions, layers switched off, extras; `--fix` repairs them |
+| PDF (scanned) | Identifiers, faces and QR codes read off the page image with OCR; the pixels themselves are blanked, and any OCR text layer with them | Personal data visible on the scan; an OCR text layer holding words the picture no longer shows; `--fix` removes that text and keeps the picture |
 | Word (.docx) | Body, headers, footers, footnotes, comments, values split across runs; tracked deletions and author names removed | Values still present anywhere in the package, tracked deletions, author names, properties, thumbnail |
 | Excel (.xlsx) | Shared and inline strings, numbers stored as numbers, hidden sheets, comments | Same as Word |
 | PowerPoint (.pptx) | Slides, speaker notes, comments | Same as Word |
@@ -33,7 +34,30 @@ Indian identifiers are first class: Aadhaar (Verhoeff check), Aadhaar VID, PAN
 voter ID, plus cards (Luhn), phone numbers, email addresses and one-time passwords.
 Masked Aadhaar (`XXXX XXXX 1234`) is supported.
 
-Not yet: scanned PDFs, and video and audio. These are the next phases.
+Not yet: video and audio. That is the next phase.
+
+### Scanned PDFs
+
+A page counts as scanned when pictures cover at least half of it. Each such page
+is rendered (at 2000 px on its long side) and read with the same OCR, face and
+QR detectors used for photos, so a PAN on a photocopy is validated like a PAN in
+a typed document. Boxes are mapped back through the page's rotation, and the
+redaction deletes the image pixels under them, whatever the image's encoding
+(JPEG, JPEG 2000, CCITT fax or 1-bit), together with any text layer there.
+
+- **Searchable scans.** Most scanners add an invisible OCR text layer. Verify
+  compares it with what OCR sees on the picture: a layer that repeats the page is
+  expected, but one holding words the picture no longer shows (someone blacked
+  out the image and left the layer) is a leak, and `--fix` deletes that text
+  without touching the picture.
+- **Verified by reading again.** After redaction every scanned page is read once
+  more; any identifier still legible, or any removed value OCR can still read, fails
+  the job.
+- **Fails closed.** Without OCR installed (`unleak[image]`), a scanned page cannot
+  be checked, so redaction refuses to call the file clean.
+- About 2 s per scanned page on one core (detect, redact and read again). Typed
+  pages are never OCR'd.
+
 
 ### Images
 
@@ -306,6 +330,12 @@ repository.
 - Images: CMYK JPEGs are re-encoded at quality 95 (noted in the quality report);
   multi-page TIFFs are refused.
 
+- Scanned PDFs: OCR reads print down to about 7 pt at 200 dpi; handwriting,
+  faint photocopies and stamps can be missed, and signatures are not detected.
+  Review mode shows what was found first. A long scan can outrun a job stage's
+  CPU limit (120 s, roughly 50 pages); raise `UNLEAK_SANDBOX_CPU_S` for more.
+- Scanned PDFs: JBIG2-compressed images are redacted by MuPDF like any other, but
+  no JBIG2 sample is in the test corpus.
 - PDFs: the width of a redaction box can hint at the length of what was removed.
   Unleak reports this as a low-severity finding; it does not re-typeset lines.
 - Images inside Office files are reported but not yet scanned.
