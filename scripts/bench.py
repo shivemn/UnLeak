@@ -13,7 +13,6 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
 
 import corpus  # noqa: E402
-
 from unleak import pipeline  # noqa: E402
 from unleak.core.contracts import ImageMode, JobOptions  # noqa: E402
 

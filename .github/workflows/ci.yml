@@ -14,25 +14,27 @@ jobs:
         os: [ubuntu-latest, ubuntu-24.04-arm]
         python: ["3.11", "3.12"]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
         with:
           python-version: ${{ matrix.python }}
           cache: pip
       # CPU-only PyTorch for Shield (the default wheel pulls in CUDA libraries).
       - run: pip install torch --index-url https://download.pytorch.org/whl/cpu
       - run: pip install -e ".[server,dev,shield]"
-      - run: ruff check src tests
+      - run: ruff check src tests scripts
       - run: pytest -q
 
   image:
     runs-on: ubuntu-latest
     needs: test
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - run: docker build -t unleak:ci .
       - run: |
           # Container names need at least two characters.
           docker run -d --name unleak-ci -p 8000:8000 unleak:ci
           for i in $(seq 1 30); do curl -fs localhost:8000/healthz && break; sleep 1; done
           curl -fs localhost:8000/healthz || { docker logs unleak-ci; exit 1; }
+      - name: Model checksums (recorded on first download; pin unpinned ones in the code)
+        run: docker run --rm unleak:ci sh -c 'for f in /models/*.sha256 /models/*/*.sha256; do [ -f "$f" ] && echo "$f $(cat "$f")"; done; true'
