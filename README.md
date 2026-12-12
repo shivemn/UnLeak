@@ -273,13 +273,12 @@ repository.
   (strong JPEG, upscaling, diffusion-based denoising; Hönig et al., 2024) and
   transfer only partly to editors built on other encoders (Flux, closed
   services). Treat it as one layer, with Trace and with sharing less.
-- Shield has been tested here only with randomly initialised VAEs of the same
-  architecture (same code path and cost), because the real weights could not be
-  downloaded in the build environment. Its effect on real editors is unmeasured:
+- Shield's unit tests use randomly initialised VAEs of the same architecture
+  (same code path and cost); CI only downloads the real ones, when it
+  builds the image. Its effect on real editors is unmeasured:
   run `scripts/shield_eval.py` with `unleak models --shield` and an img2img model.
-- Shield's encoder weights are not pinned in the code yet: the first download's
-  SHA-256 is recorded beside the file and enforced from then on (trust on first
-  use). Pin them in `shield/surrogate.py` once checked against the publishers'.
+- Shield's encoder weights are pinned by SHA-256 to the files CI downloaded from
+  Hugging Face; the hashes have not been compared with ones the publishers state.
 - Shield works at 384 to 512 px and scales its change up to full size, so on
   large photos the change is smooth and a careful look can find it in flat areas
   (about 33 dB PSNR at the standard strength). Light is less visible and weaker.
