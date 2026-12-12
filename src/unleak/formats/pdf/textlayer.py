@@ -63,6 +63,7 @@ def part_name(page_number: int) -> str:
 
 
 def page_of(part: str) -> int | None:
-    if part.startswith("page:"):
+    """Page number of a page part: "page:N" (text layer) or "scan:N" (read by OCR)."""
+    if part.startswith(("page:", "scan:")):
         return int(part.split(":", 1)[1])
     return None

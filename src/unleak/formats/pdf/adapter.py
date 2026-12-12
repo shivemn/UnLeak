@@ -19,6 +19,7 @@ from unleak.core.contracts import (
 )
 from unleak.core.pii.engine import detect_text
 from unleak.formats.base import DetectResult, register
+from unleak.formats.pdf import scan
 from unleak.formats.pdf.audit import _overlays, audit_pdf
 from unleak.formats.pdf.sanitise import save_clean, strip_document, strip_scripts
 from unleak.formats.pdf.textlayer import page_of, page_text, part_name
@@ -41,15 +42,24 @@ class PdfAdapter:
     def detect(self, data: bytes, options: JobOptions) -> DetectResult:
         detections: list[Detection] = []
         secrets: list[str] = []
+        scanned = unread = 0
         with _open(data) as doc:
             for page in doc:
                 pt = page_text(page)
+                text_hits = []
                 for det in detect_text(pt.text, part_name(pt.number), options.entities,
                                        use_ner=options.use_ner):
                     secrets.append(pt.text[det.location.start : det.location.end])
                     for box in pt.boxes_for(det.location.start, det.location.end):
-                        detections.append(det.model_copy(update={
-                            "location": det.location.model_copy(update={"box": box})}))
+                        hit = det.model_copy(update={"location": det.location.model_copy(update={"box": box})})
+                        detections.append(hit)
+                        text_hits.append(hit)
+                if scan.is_scanned(page):
+                    scanned += 1
+                    if not scan.available():
+                        unread += 1  # Verify fails the job: an unread scan cannot be called clean
+                    else:
+                        detections += self._scan(page, options, text_hits, secrets)
                 for annot in page.annots() or []:
                     content = (annot.info or {}).get("content", "") or ""
                     part = f"annot:{pt.number}:{annot.xref}"
@@ -62,7 +72,27 @@ class PdfAdapter:
                     for det in detect_text(value, part, options.entities):
                         secrets.append(value[det.location.start : det.location.end])
                         detections.append(det)
-        return DetectResult(detections, secrets)
+        notes = []
+        if scanned:
+            notes.append(f"{scanned} scanned page(s) read with OCR" if not unread else
+                         f"{unread} scanned page(s) not read: OCR needs unleak[image]")
+        return DetectResult(detections, secrets, notes=notes)
+
+    @staticmethod
+    def _scan(page, options: JobOptions, text_hits: list[Detection], secrets: list[str]) -> list[Detection]:
+        """Identifiers, faces and QR codes in the page's pixels. A value the text layer
+        already placed exactly is not added twice."""
+        out = []
+        read = scan.read(page, options.entities, options.partial_aadhaar)
+        for h in read.hits:
+            if any(t.entity is h.entity and t.location.box is not None
+                   and (t.location.box.overlap_ratio(h.box) > 0.5 or h.box.overlap_ratio(t.location.box) > 0.5)
+                   for t in text_hits):
+                continue
+            out.append(Detection(entity=h.entity, location=Location(part=scan.part_name(page.number + 1), box=h.box),
+                                 confidence=min(h.confidence, 0.99), detector=h.detector, preview=h.preview))
+            secrets.append(h.secret or "")
+        return out
 
     def apply(self, data: bytes, plan: Plan) -> bytes:
         boxes: dict[int, list] = defaultdict(list)
@@ -95,7 +125,10 @@ class PdfAdapter:
                 for edit in boxes.get(n, []):
                     b = edit.location.box
                     rect = pymupdf.Rect(b.x0, b.y0, b.x1, b.y1)
-                    if edit.action is EditAction.MASK_PARTIAL and edit.replacement:
+                    on_scan = edit.location.part.startswith(f"{scan.PART}:")
+                    # On a scan, a partial mask's box already stops before the kept
+                    # digits: fill it, rather than writing text over the picture.
+                    if edit.action is EditAction.MASK_PARTIAL and edit.replacement and not on_scan:
                         page.add_redact_annot(rect, text=edit.replacement, fill=_WHITE,
                                               text_color=_BLACK, cross_out=False)
                     else:
@@ -118,6 +151,9 @@ def fix_pdf(data: bytes) -> bytes:
     """Repair a PDF redacted elsewhere: turn every cosmetic cover into a real deletion."""
     report = audit_pdf(data)
     covered: dict[int, list] = defaultdict(list)
+    text_only: dict[int, list] = defaultdict(list)  # hidden text over a scan: delete the text, keep the picture
+    with _open(data) as doc:
+        scanned = {p.number + 1 for p in doc if scan.is_scanned(p)}
     for f in report.findings:
         page_no = page_of(f.location.part)
         if page_no is None or f.location.box is None:
@@ -125,11 +161,18 @@ def fix_pdf(data: bytes) -> bytes:
         if f.type in (FindingType.TEXT_UNDER_OVERLAY, FindingType.IMAGE_UNDER_OVERLAY):
             covered[page_no].append((f.location.box, _BLACK))
         elif f.type is FindingType.HIDDEN_TEXT:
-            covered[page_no].append((f.location.box, _WHITE))
+            (text_only if page_no in scanned else covered)[page_no].append((f.location.box, _WHITE))
 
     with _open(data) as doc:
         for page in doc:
             n = page.number + 1
+            if text_only.get(n):
+                for box, _ in text_only[n]:
+                    page.add_redact_annot(pymupdf.Rect(box.x0, box.y0, box.x1, box.y1), fill=False,
+                                          cross_out=False)
+                page.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_NONE,
+                                      graphics=pymupdf.PDF_REDACT_LINE_ART_NONE,
+                                      text=pymupdf.PDF_REDACT_TEXT_REMOVE)
             for annot in list(page.annots() or []):
                 if annot.type[0] == pymupdf.PDF_ANNOT_REDACT:
                     continue  # applied below
