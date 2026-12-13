@@ -64,3 +64,7 @@ def _load_builtin() -> None:
         from unleak.formats.image import adapter as _image  # noqa: F401
     except ImportError:
         pass
+    try:  # video needs the image stack and PyAV (the video extra)
+        from unleak.formats.video import adapter as _video  # noqa: F401
+    except ImportError:
+        pass
