@@ -24,6 +24,9 @@ _OOXML_MARKERS = {
 
 _HEIF_BRANDS = {b"heic", b"heix", b"heim", b"heis", b"hevc", b"hevx", b"mif1", b"msf1"}
 
+_MP4_BRANDS = {b"isom", b"iso2", b"iso4", b"iso5", b"iso6", b"mp41", b"mp42", b"avc1", b"M4V ", b"M4VP",
+               b"dash", b"MSNV", b"f4v ", b"mmp4"}
+
 _EMAIL_HEADERS = (b"from:", b"to:", b"subject:", b"received:", b"message-id:", b"mime-version:")
 
 
@@ -39,8 +42,16 @@ def _signatures(head: bytes) -> set[FileKind]:
         found.add(FileKind.WEBP)
     if head[:4] in (b"II*\x00", b"MM\x00*"):
         found.add(FileKind.TIFF)
-    if head[4:8] == b"ftyp" and head[8:12] in _HEIF_BRANDS:
-        found.add(FileKind.HEIC)
+    if head[4:8] == b"ftyp":
+        brand = head[8:12]
+        if brand in _HEIF_BRANDS:
+            found.add(FileKind.HEIC)
+        elif brand == b"qt  ":
+            found.add(FileKind.MOV)
+        elif brand in _MP4_BRANDS or brand.startswith(b"3g"):
+            found.add(FileKind.MP4)
+    if head.startswith(b"\x1a\x45\xdf\xa3"):  # EBML: Matroska, or WebM (a Matroska profile)
+        found.add(FileKind.WEBM if b"webm" in head[:64] else FileKind.MKV)
     if head.startswith(b"PK\x03\x04"):
         found.add(FileKind.UNKNOWN)  # a zip; resolved below
     return found

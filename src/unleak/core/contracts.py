@@ -35,6 +35,10 @@ class FileKind(str, Enum):
     WEBP = "webp"
     TIFF = "tiff"
     HEIC = "heic"
+    MP4 = "mp4"
+    MOV = "mov"
+    WEBM = "webm"
+    MKV = "mkv"
     UNKNOWN = "unknown"
 
 
@@ -66,6 +70,7 @@ class EntityType(str, Enum):
 
 
 IMAGE_KINDS = frozenset({"jpeg", "png", "webp", "tiff", "heic"})
+VIDEO_KINDS = frozenset({"mp4", "mov", "webm", "mkv"})
 
 
 class _Model(BaseModel):
@@ -191,6 +196,7 @@ class FindingType(str, Enum):
     REMAINING_PII = "remaining_pii"
     TRACKED_CHANGE = "tracked_change"
     COMMENT = "comment"
+    NOT_CHECKED = "not_checked"  # content Unleak cannot inspect yet (for example speech)
 
 
 class Finding(_Model):
@@ -253,6 +259,8 @@ class JobOptions(_Model):
     shield_faces_only: bool = False
     # Shield the image as it is, without detecting or removing anything (implies shield).
     shield_only: bool = False
+    # Video: remove the audio track (it is otherwise copied unchanged).
+    drop_audio: bool = False
 
 
 class TaskMessage(_Model):
