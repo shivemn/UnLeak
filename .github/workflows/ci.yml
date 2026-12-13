@@ -43,7 +43,7 @@ jobs:
       # Parallel workers, given whole test files: the tests that use a model then mostly share
       # one worker, so the speech, names and image models are not loaded four times over
       # (that ran the 16 GB runners short of memory and made times swing widely).
-      - run: pytest -q -n auto --dist loadfile
+      - run: pytest -q -n auto --dist loadfile --durations=12
 
   # Speed and memory per file type on two cores, roughly a 2-OCPU Oracle A1: see the run's summary.
   # Its own job, so it runs beside the tests and image builds instead of after them.
