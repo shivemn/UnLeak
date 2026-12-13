@@ -159,8 +159,18 @@ class VideoAdapter:
         if info.audio and options.drop_audio:
             extra.append(Edit(action=EditAction.REDACT, location=Location(part=AUDIO_PART),
                               reason="audio track removed"))
+        elif info.audio and _speech_available():
+            from unleak.formats.audio import adapter as audio
+            from unleak.formats.audio import io as audio_io
+
+            with _Files(data) as f:
+                said, said_secrets, n_words = audio.detections(audio_io.decode_16k(f.src), options.entities,
+                                                               part=AUDIO_PART)
+            detections += said
+            secrets += said_secrets
+            notes.append(f"speech: {n_words} words transcribed, {len(said)} identifier(s) heard")
         elif info.audio:
-            notes.append("audio kept unchanged: spoken personal data is not checked yet")
+            notes.append("audio kept unchanged: speech not checked (it needs unleak[speech] and its model)")
         return DetectResult(detections, secrets, extra_edits=extra, notes=notes)
 
     # ---- apply ------------------------------------------------------------------
@@ -173,7 +183,10 @@ class VideoAdapter:
                 continue
             for i in range(loc.start, loc.end):
                 by_frame[i].append((loc.box, e))
-        keep_audio = not any(e.location.part == AUDIO_PART for e in plan.edits)
+        keep_audio = not any(e.location.part == AUDIO_PART and e.location.start is None for e in plan.edits)
+        from unleak.formats.audio.adapter import ranges
+
+        bleeps = ranges(plan, AUDIO_PART) if keep_audio else []
 
         from unleak.formats.image import paint
 
@@ -187,7 +200,7 @@ class VideoAdapter:
                     paint.fill(arr, rect)
 
         with _Files(data) as f:
-            io.rewrite(f.src, f.dst, self.kind, painter, keep_audio=keep_audio)
+            io.rewrite(f.src, f.dst, self.kind, painter, keep_audio=keep_audio, bleeps=bleeps)
             with open(f.dst, "rb") as out:
                 return out.read()
 
@@ -221,6 +234,12 @@ class VideoAdapter:
                         location=Location(part=PART, start=max(0, i - half), end=min(info.frames, i + half + 1),
                                           box=box),
                         detail=f"visible {d.entity.value} at {_when(i, fps)}", preview=d.preview))
+            if info.audio and _speech_available():
+                from unleak.formats.audio import adapter as audio
+                from unleak.formats.audio import io as audio_io
+
+                findings = [x for x in findings if x.type is not FindingType.NOT_CHECKED]
+                findings += audio.speech_findings(audio_io.decode_16k(f.src), secrets, part=AUDIO_PART)
         text = " ".join(seen_text)
         for value in secrets:
             c = compact(value)
@@ -244,12 +263,21 @@ class VideoAdapter:
                          f"{ib.frames} at {ib.width}x{ib.height}")
             if ia.rotation:
                 notes.append(f"rotation ({ia.rotation} degrees) applied to the pixels; no rotation flag kept")
-            if ia.audio and ib.audio:
+            bleeped = sum(1 for e in plan.edits if e.location.part == AUDIO_PART and e.location.start is not None)
+            if ia.audio and ib.audio and bleeped:
+                notes.append(f"speech: {bleeped} moment(s) replaced with a tone; audio re-encoded")
+            elif ia.audio and ib.audio:
                 notes.append("audio copied unchanged" if _audio_hash(a.src) == _audio_hash(b.src)
                              else "audio differs")
             elif ia.audio:
                 notes.append("audio removed")
         return QualityReport(untouched_identical=None if same else False, notes=tuple(notes))
+
+
+def _speech_available() -> bool:
+    from unleak.formats.audio import speech
+
+    return speech.ready()
 
 
 def _audio_hash(path: str) -> str:
