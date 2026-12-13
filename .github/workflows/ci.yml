@@ -40,15 +40,35 @@ jobs:
           make -C "$RUNNER_TEMP/nsjail" -j"$(nproc)" > /dev/null
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           echo "UNLEAK_NSJAIL=$RUNNER_TEMP/nsjail/nsjail" >> "$GITHUB_ENV"
-      - run: pytest -q
-      # Speed and memory per file type on two cores, roughly a 2-OCPU Oracle A1: see the run's summary.
+      # One worker per core; each worker loads the models it needs once.
+      - run: pytest -q -n auto
+
+  # Speed and memory per file type on two cores, roughly a 2-OCPU Oracle A1: see the run's summary.
+  # Its own job, so it runs beside the tests and image builds instead of after them.
+  benchmark:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - run: pip install -e ".[server,dev,shield,ner]"
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cache/unleak/models
+            ~/.cache/unleak/fonts
+          key: models-${{ runner.arch }}-${{ hashFiles('src/unleak/formats/audio/speech.py', 'src/unleak/formats/image/models.py', 'src/unleak/core/pii/names.py', 'src/unleak/training/signatures.py') }}
+      - run: unleak models --speech --names
       - name: Benchmark
-        if: matrix.os == 'ubuntu-24.04-arm' && matrix.python == '3.12'
         run: taskset -c 0,1 python scripts/bench.py --markdown >> "$GITHUB_STEP_SUMMARY"
 
+  # Built beside the tests rather than after them: a run finishes sooner, and an image is
+  # occasionally built for a commit whose tests fail.
   image:
     runs-on: ${{ matrix.os }}
-    needs: test
     strategy:
       fail-fast: false
       matrix:

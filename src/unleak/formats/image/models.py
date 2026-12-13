@@ -80,7 +80,7 @@ def ensure(key: str, download: bool = True, spec: ModelFile | None = None) -> Pa
             return path
         if not download or os.environ.get("UNLEAK_OFFLINE") == "1":
             raise ModelUnavailable(f"{key} model missing; run `unleak models`")
-        tmp = path.with_suffix(".part")
+        tmp = path.with_name(f"{path.name}.{os.getpid()}.part")  # several processes may fetch at once
         try:
             with urllib.request.urlopen(spec.url, timeout=60) as resp, tmp.open("wb") as out:  # noqa: S310 - fixed https URLs
                 while chunk := resp.read(1 << 20):

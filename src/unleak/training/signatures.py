@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import io
 import math
+import os
 import urllib.request
 from pathlib import Path
 
@@ -53,7 +54,9 @@ def font_path(rel: str, cache: Path) -> Path:
         quoted = rel.replace("[", "%5B").replace("]", "%5D").replace(",", "%2C")
         url = f"https://raw.githubusercontent.com/google/fonts/{FONTS_COMMIT}/{quoted}"
         with urllib.request.urlopen(url, timeout=60) as resp:  # noqa: S310 - fixed https URL, pinned commit
-            path.write_bytes(resp.read())
+            tmp = path.with_name(f"{path.name}.{os.getpid()}.part")  # several processes may fetch at once
+            tmp.write_bytes(resp.read())
+            os.replace(tmp, path)
     return path
 
 
