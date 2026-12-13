@@ -18,8 +18,11 @@ RUN git clone --depth 1 --branch 3.6 https://github.com/google/nsjail /nsjail \
 
 FROM python:3.12-slim AS build
 ARG SHIELD
-# A compiler, for the few dependencies that build from source on ARM64 (Oracle A1).
-RUN apt-get update && apt-get install -y --no-install-recommends build-essential \
+# jpeglib (block-level JPEG editing) at its 1.0.2 release. It has no ARM64 wheel and its
+# PyPI source lacks its C headers, so on ARM64 it is built from the GitHub source.
+ARG JPEGLIB_COMMIT=039804ffb96d30cae7c00d76c4c029f4caa73af1
+# A compiler and git, for the dependencies that build from source on ARM64 (Oracle A1).
+RUN apt-get update && apt-get install -y --no-install-recommends build-essential git \
  && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 COPY pyproject.toml README.md LICENSE ./
@@ -27,6 +30,10 @@ COPY src ./src
 RUN extras=server; [ "$SHIELD" = 1 ] && extras=server,shield; \
     pip wheel --no-cache-dir --wheel-dir /wheels \
       --extra-index-url https://download.pytorch.org/whl/cpu ".[$extras]"
+RUN if [ "$(uname -m)" = aarch64 ]; then \
+      pip wheel --no-cache-dir --no-deps --wheel-dir /wheels \
+        "jpeglib @ git+https://github.com/martinbenes1996/jpeglib@$JPEGLIB_COMMIT"; \
+    fi
 
 FROM python:3.12-slim
 ARG SHIELD
@@ -43,6 +50,7 @@ RUN --mount=type=bind,from=build,source=/wheels,target=/wheels \
     extras=server; models=""; [ "$SHIELD" = 1 ] && extras=server,shield && models=--shield; \
     [ "$SPEECH" = 1 ] && models="$models --speech"; \
     pip install --no-cache-dir --no-index --find-links=/wheels "unleak[$extras]" \
+ && if [ "$(uname -m)" = aarch64 ]; then pip install --no-cache-dir --no-index --find-links=/wheels jpeglib; fi \
  && unleak models $models && chmod -R a+rX /models \
  && useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin unleak \
  && mkdir /scratch && chown unleak /scratch && chmod 700 /scratch \

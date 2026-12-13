@@ -39,10 +39,18 @@ jobs:
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           echo "UNLEAK_NSJAIL=$RUNNER_TEMP/nsjail/nsjail" >> "$GITHUB_ENV"
       - run: pytest -q
+      # Speed and memory per file type on two cores, roughly a 2-OCPU Oracle A1: see the run's summary.
+      - name: Benchmark
+        if: matrix.os == 'ubuntu-24.04-arm' && matrix.python == '3.12'
+        run: taskset -c 0,1 python scripts/bench.py --markdown >> "$GITHUB_STEP_SUMMARY"
 
   image:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm]   # x86-64, and ARM64 like an Oracle A1
     steps:
       - uses: actions/checkout@v6
       - run: docker build -t unleak:ci .
@@ -59,5 +67,7 @@ jobs:
             --security-opt no-new-privileges:true --security-opt seccomp=unconfined \
             --security-opt apparmor=unconfined unleak:ci \
             nsjail --mode o --quiet --chroot / --user 10001 --group 10001 -- /bin/sh -c 'id -u; ! getent hosts github.com'
+      - name: JPEGs are edited block by block (jpeglib is in the image)
+        run: docker run --rm unleak:ci python -c "from unleak.formats.image import jpeg; assert jpeg.available()"
       - name: Model checksums (recorded on first download; pin unpinned ones in the code)
         run: docker run --rm unleak:ci sh -c 'for f in /models/*.sha256 /models/*/*.sha256; do [ -f "$f" ] && echo "$f $(cat "$f")"; done; true'
