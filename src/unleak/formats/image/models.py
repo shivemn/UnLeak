@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import os
 import threading
+import time
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
@@ -38,6 +39,9 @@ MODELS: dict[str, ModelFile] = {
         "MIT (open-image-models); YOLOv9 lineage GPL-3.0",
     ),
 }
+
+
+DOWNLOAD_ATTEMPTS = 4
 
 
 class ModelUnavailable(RuntimeError):
@@ -81,13 +85,17 @@ def ensure(key: str, download: bool = True, spec: ModelFile | None = None) -> Pa
         if not download or os.environ.get("UNLEAK_OFFLINE") == "1":
             raise ModelUnavailable(f"{key} model missing; run `unleak models`")
         tmp = path.with_name(f"{path.name}.{os.getpid()}.part")  # several processes may fetch at once
-        try:
-            with urllib.request.urlopen(spec.url, timeout=60) as resp, tmp.open("wb") as out:  # noqa: S310 - fixed https URLs
-                while chunk := resp.read(1 << 20):
-                    out.write(chunk)
-        except OSError as exc:
-            tmp.unlink(missing_ok=True)
-            raise ModelUnavailable(f"could not download the {key} model: {exc}") from exc
+        for attempt in range(DOWNLOAD_ATTEMPTS):
+            try:
+                with urllib.request.urlopen(spec.url, timeout=60) as resp, tmp.open("wb") as out:  # noqa: S310 - fixed https URLs
+                    while chunk := resp.read(1 << 20):
+                        out.write(chunk)
+                break
+            except OSError as exc:  # a dropped connection or a DNS hiccup: try again, then give up
+                tmp.unlink(missing_ok=True)
+                if attempt == DOWNLOAD_ATTEMPTS - 1:
+                    raise ModelUnavailable(f"could not download the {key} model: {exc}") from exc
+                time.sleep(2 ** attempt)
         got = _sha256(tmp)
         if expected and got != expected:
             tmp.unlink(missing_ok=True)

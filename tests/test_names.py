@@ -258,3 +258,24 @@ def test_hits_below_the_planners_minimum_are_not_reported(real_names, monkeypatc
     text = "Letter from Ramesh Kumar Iyer.\n" + FILLER * 20 + "\nYours sincerely,\nAnanya Bhattacharya\n"
     result = pipeline.remove(text.encode(), JobOptions(use_ner=True))
     assert b"Ramesh Kumar Iyer" not in result.output
+
+
+def test_a_failed_download_is_tried_again(tmp_path, monkeypatch):
+    import hashlib
+    import io
+
+    monkeypatch.setenv("UNLEAK_MODEL_DIR", str(tmp_path))
+    monkeypatch.setattr(models.time, "sleep", lambda s: None)
+    body = b"model bytes"
+    attempts = []
+
+    def flaky(url, timeout):
+        attempts.append(url)
+        if len(attempts) < 3:
+            raise OSError("[Errno -5] No address associated with hostname")
+        return io.BytesIO(body)
+
+    monkeypatch.setattr(models.urllib.request, "urlopen", flaky)
+    spec = models.ModelFile("x.onnx", "https://example.invalid/x.onnx", hashlib.sha256(body).hexdigest(), "test")
+    assert models.ensure("x", spec=spec).read_bytes() == body
+    assert len(attempts) == 3
