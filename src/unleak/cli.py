@@ -129,8 +129,9 @@ def redact(
 @app.command()
 def models(shield: bool = typer.Option(False, "--shield", help="Also fetch Shield's encoders (about 670 MB)."),
            speech: bool = typer.Option(False, "--speech", help="Also fetch the speech model (UNLEAK_SPEECH_MODEL)."),
-           signatures: bool = typer.Option(False, "--signatures", help="Also fetch the signature detector.")):
-    """Download and verify the models (faces and plates; Shield's encoders; speech; signatures)."""
+           signatures: bool = typer.Option(False, "--signatures", help="Also fetch the signature detector."),
+           names: bool = typer.Option(False, "--names", help="Also fetch the names-and-addresses model.")):
+    """Download and verify the models (faces and plates; Shield's encoders; speech; signatures; names)."""
     from unleak.formats.image.models import MODELS, ModelUnavailable, fetch_all
 
     for key, path in fetch_all().items():
@@ -154,6 +155,14 @@ def models(shield: bool = typer.Option(False, "--shield", help="Also fetch Shiel
         except ModelUnavailable as exc:
             _fail(str(exc))
         typer.echo(f"  speech-{name:<8} {SPEECH[name].archive.licence:<40} {path}")
+    if names:
+        from unleak.core.pii import names as ner
+
+        try:
+            path = ner.fetch()
+        except ModelUnavailable as exc:
+            _fail(str(exc))
+        typer.echo(f"  {'names':<8} {ner.MODELS[ner.DEFAULT].licence:<40} {path}")
     if signatures:
         from unleak.formats.image import signature
 

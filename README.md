@@ -219,6 +219,10 @@ unleak redact call.mp4 --drop-audio      # and remove the sound
 unleak models --speech                   # the speech model, once (about 480 MB)
 unleak redact voicenote.m4a              # bleep numbers read out
 
+pip install "unleak[ner]"                # names, addresses and organisations
+unleak models --names                    # the pinned names model, once (about 200 MB)
+unleak redact letter.pdf --names         # identifiers, and the people and places named
+
 unleak models --shield                   # Shield's encoders (needs unleak[shield])
 unleak shield me.jpg                     # protect against AI editing -> me.shielded.jpg
 unleak shield me.jpg --faces-only --strength strong --check
@@ -243,7 +247,9 @@ sniff -> parse -> detect -> plan -> (review) -> apply -> verify -> deliver
   polyglots (a file that is valid as two formats at once).
 - **Detect** finds candidate values with validated recognisers and context words,
   and records each value's exact location. With `--names`, an optional NER model
-  (GLiNER, `unleak[ner]`) adds names and addresses.
+  (GLiNER, `unleak[ner]`) adds names, addresses and organisations. It reads long
+  text in overlapping windows, because the model itself stops after a few hundred
+  words and would silently skip the rest of a page.
 - **Plan** turns detections into a list of edits. The plan is the contract between
   stages: it can be reviewed, edited and replayed, and it has a stable digest.
 - **Apply** edits the file in its own format. PDFs use true redaction (the text,
@@ -320,9 +326,10 @@ client -> Caddy (TLS, size limits, no access logs)
 | Parakeet TDT 0.6B v2, int8 (sherpa-onnx export) | Speech recognition | CC BY 4.0 |
 | Zipformer, GigaSpeech (optional) | Speech recognition, faster | Apache-2.0 |
 | Unleak signature detector (YOLO11n, synthetic data) | Signatures (not published yet) | AGPL-3.0 |
+| GLiNER PII base v1.0 (Knowledgator), 8-bit ONNX | Names, addresses, organisations (`--names`) | Apache-2.0 |
 
-Downloaded once by `unleak models` (`--shield` for the encoders), checked by
-SHA-256, and baked into the container image at build time, so nothing is
+Downloaded once by `unleak models` (`--shield` for the encoders, `--speech`,
+`--names`), checked by SHA-256 (every file of the names model, at a fixed revision), and baked into the container image at build time, so nothing is
 fetched while a job runs.
 
 ## Deploying
@@ -343,6 +350,7 @@ and forge marks. To rotate, set a new one and move the old one to
 
 The image includes Shield (PyTorch CPU and both encoders, about 1.5 GB more) and
 the speech model (about 630 MB); `--build-arg SPEECH=0` leaves the model out.
+The names model is included too; `--build-arg NAMES=0` leaves it out.
 Build with `docker build --build-arg SHIELD=0 .` to leave it out; `/v1/shield`
 jobs then fail with "Shield is not installed on this server".
 
@@ -402,9 +410,12 @@ repository.
   line, but not with real callers; accents, crosstalk and code-mixed speech will
   lower recognition. [docs/speech-eval.md](docs/speech-eval.md) explains how to
   measure it on consented recordings with `scripts/speech_eval.py`. English only.
-- Names (`--names`) need the GLiNER model (`unleak[ner]`), downloaded from Hugging
-  Face on first use and not yet pinned or tested in CI; without it the result
-  says that names were not checked.
+- Names (`--names`): measured only on a small set of invented Indian-context
+  sentences (every name found; a river and a festival named after people were also
+  flagged). Unusual names, initials and names written in lower case are harder;
+  review mode shows what was found. It needs `unleak[ner]`, which brings in
+  PyTorch, and about 8 GB of address space per stage (about 1.5 to 2.5 GB in use);
+  without the model the result says that names were not checked.
 - Video: text shown for less than about a second can be missed, and
   is then covered only if Verify happens to see it. HDR and 10-bit video come
   back as 8-bit SDR. Only the first video stream is kept.

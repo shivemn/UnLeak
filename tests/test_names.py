@@ -1,0 +1,151 @@
+"""Names and addresses: the pinned GLiNER model, and reading long text in overlapping windows.
+
+The first tests need no model. The rest use the real pinned model and are skipped
+when it is not installed (``pip install unleak[ner]`` and ``unleak models --names``).
+"""
+
+import pytest
+
+from unleak import pipeline
+from unleak.core.contracts import EntityType, JobOptions
+from unleak.core.pii import engine, names
+from unleak.core.pii.recognisers import Match
+from unleak.formats.image import models
+
+FILLER = ("The committee reviewed the quarterly figures and agreed to revisit the budget at the next "
+          "meeting, after the auditors have finished their work on the accounts. ")
+
+
+class _Finder:
+    """Stands in for GLiNER: finds the given names, but like GLiNER only within its window."""
+
+    def __init__(self, wanted):
+        self.wanted = wanted
+        self.calls = []
+
+    def inference(self, texts, labels, threshold):
+        self.calls.append(len(texts))
+        out = []
+        for t in texts:
+            assert len(names._WORD.findall(t)) <= names.WINDOW
+            ents = []
+            for w in self.wanted:
+                i = t.find(w)
+                if i >= 0:
+                    ents.append({"label": "person", "start": i, "end": i + len(w), "score": 0.9})
+            out.append(ents)
+        return out
+
+
+def test_short_text_is_one_window_and_empty_text_none():
+    assert names.windows("Letter from Rahul Sharma.") == [(0, 25)]
+    assert names.windows("   ") == []
+
+
+def test_long_text_windows_overlap_and_cover_every_word():
+    text = FILLER * 60
+    spans = names.windows(text)
+    assert len(spans) > 5
+    assert spans[0][0] == 0 and spans[-1][1] == len(text.rstrip())
+    for (a0, a1), (b0, _b1) in zip(spans, spans[1:], strict=False):
+        assert b0 < a1  # consecutive windows overlap
+        assert len(names._WORD.findall(text[a0:a1])) <= names.WINDOW
+
+
+def test_names_anywhere_in_a_long_text_are_found_once_at_the_right_place():
+    text = "From Ramesh Iyer. " + FILLER * 30 + "Copy to Sunita Deshpande. " + FILLER * 30 + "Signed, Arvind Menon."
+    finder = _Finder(["Ramesh Iyer", "Sunita Deshpande", "Arvind Menon"])
+    found = names.GlinerNames(finder).find(text)
+    assert [text[m.start:m.end] for m in found] == ["Ramesh Iyer", "Sunita Deshpande", "Arvind Menon"]
+    n = len(names.windows(text))
+    assert sum(finder.calls) == n and max(finder.calls) <= names.BATCH
+
+
+def test_overlapping_windows_give_one_span():
+    found = names.merge([Match(EntityType.PERSON, 10, 22, 0.8, "gliner"), Match(EntityType.PERSON, 10, 22, 0.9, "gliner"),
+                         Match(EntityType.PERSON, 14, 22, 0.95, "gliner"), Match(EntityType.ADDRESS, 10, 30, 0.7, "gliner")])
+    assert {(m.entity, m.start, m.end) for m in found} == {(EntityType.PERSON, 10, 22), (EntityType.ADDRESS, 10, 30)}
+
+
+def test_every_file_of_the_default_model_is_pinned():
+    spec = names.MODELS[names.DEFAULT]
+    assert len(spec.revision) == 40
+    assert spec.onnx in spec.files and "gliner_config.json" in spec.files
+    assert all(len(sha) == 64 for sha in spec.files.values())
+    assert not any(f.endswith((".bin", ".pt", ".pth", ".pkl")) for f in spec.files)  # no pickled weights
+
+
+def test_missing_model_offline_is_refused_with_how_to_fetch_it(tmp_path, monkeypatch):
+    monkeypatch.setenv("UNLEAK_MODEL_DIR", str(tmp_path))
+    with pytest.raises(models.ModelUnavailable, match="unleak models --names"):
+        names.fetch(download=False)
+
+
+def test_a_changed_file_is_refused(tmp_path, monkeypatch):
+    monkeypatch.setenv("UNLEAK_MODEL_DIR", str(tmp_path))
+    spec = names.MODELS[names.DEFAULT]
+    for name in spec.files:  # every file present, one of them not the pinned one
+        path = tmp_path / "ner" / names.DEFAULT / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"not the model")
+    with pytest.raises(models.ModelUnavailable):
+        names.fetch(download=False)
+
+
+# ---- the real model ---------------------------------------------------------------------
+
+@pytest.fixture(scope="module")
+def real_names():
+    pytest.importorskip("gliner")
+    try:
+        names.fetch()
+    except models.ModelUnavailable as exc:
+        pytest.skip(str(exc))
+    return names.load()
+
+
+@pytest.fixture
+def with_names(real_names, monkeypatch):
+    monkeypatch.setattr(engine, "_ner", real_names)
+    monkeypatch.setattr(engine, "_ner_tried", True)
+    return real_names
+
+
+def test_real_model_finds_names_and_addresses(real_names):
+    text = ("Dear Mrs. Sunita Deshpande, please send the cheque to Arvind Menon at 14, MG Road, "
+            "Bengaluru 560001. Tata Motors reported higher sales this quarter.")
+    found = {(m.entity, text[m.start:m.end]) for m in real_names.find(text)}
+    people = {t for e, t in found if e is EntityType.PERSON}
+    assert any("Sunita Deshpande" in t for t in people) and "Arvind Menon" in people
+    assert any(e is EntityType.ADDRESS and "MG Road" in t for e, t in found)
+    assert not any("Tata" in t for t in people)
+
+
+def test_names_at_the_end_of_a_long_document_are_removed(with_names):
+    text = ("Letter from Ramesh Kumar Iyer.\n" + FILLER * 40 + "\nCopy to Fatima Shaikh.\n" + FILLER * 40
+            + "\nYours sincerely,\nAnanya Bhattacharya\n")
+    result = pipeline.remove(text.encode(), JobOptions(use_ner=True))
+    for name in (b"Ramesh Kumar Iyer", b"Fatima Shaikh", b"Ananya Bhattacharya"):
+        assert name not in result.output
+    assert b"quarterly figures" in result.output
+
+
+def test_names_in_speech_with_the_real_model(with_names):
+    from unleak.formats.audio import detect
+    from unleak.formats.audio.speech import Word
+
+    words = [Word(w, i * 0.4, i * 0.4 + 0.3) for i, w in enumerate(
+        "hello this is priya nair calling from the bank about your account".split())]
+    found, _ = detect.find_in_words(words, use_ner=True)
+    assert any(s.entity is EntityType.PERSON for s in found)
+
+
+def test_jobs_looking_for_names_get_room_for_the_model():
+    from unleak.service.settings import Settings
+    from unleak.service.worker import limits
+
+    s = Settings(token_key="k", rate_salt="s")
+    assert limits("detect", s, "pdf")[0] == s.sandbox_memory_mb
+    assert limits("detect", s, "pdf", names=True)[0] == max(s.sandbox_memory_mb, s.names_memory_mb)
+    assert limits("detect", s, "mp3", names=True)[0] >= s.video_memory_mb
+    assert limits("shield", s, "jpeg", names=True)[0] == s.shield_memory_mb

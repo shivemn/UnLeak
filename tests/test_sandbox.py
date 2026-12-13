@@ -62,6 +62,31 @@ def test_a_stage_runs_in_the_jail(env):
     assert out.startswith(b"%PDF") and corpus.PAN.encode() not in out
 
 
+def test_a_job_looking_for_names_runs_in_the_jail(env, monkeypatch):
+    """The names model loads inside the jail (it needs more address space than other stages)."""
+    pytest.importorskip("gliner")
+    from unleak.core.pii import names
+    from unleak.formats.image.models import ModelUnavailable, model_dir
+
+    try:
+        names.fetch(download=False)
+    except ModelUnavailable as exc:
+        pytest.skip(str(exc))
+    monkeypatch.setenv("UNLEAK_MODEL_DIR", str(model_dir()))  # the jail's HOME is its own empty /tmp
+    monkeypatch.setenv("UNLEAK_OFFLINE", "1")
+    monkeypatch.setenv("HF_HUB_OFFLINE", "1")
+    settings, store, scratch = env
+    queue = StreamQueue(fakeredis.FakeRedis())
+    service = JobService(settings, store, scratch, queue)
+    job_id = service.submit(b"Letter from Ramesh Kumar Iyer to Fatima Shaikh about the lease.\n", JobOptions(use_ner=True))
+    for _ in range(3):
+        for d in queue.consume("w", count=5, block_ms=10):
+            process(service, queue, d, isolate=True, settings=settings)
+    assert store.get(job_id).state == "ready", store.get(job_id).error
+    out = scratch.read(job_id, "output.bin")
+    assert b"Ramesh" not in out and b"Fatima" not in out and b"lease" in out
+
+
 def _probe(env, code: str) -> subprocess.CompletedProcess:
     """Run ``code`` in the jail exactly as a stage would be run (same mounts, limits, filter)."""
     settings, store, scratch = env

@@ -40,6 +40,9 @@ class Settings:
     # need 4 GB of address space for about 0.8 GB in use; video with speech 6 GB for about 1.8 GB.
     sandbox_memory_mb: int = field(default_factory=lambda: int(_env("SANDBOX_MEMORY_MB", "4096")))
     sandbox_cpu_s: int = field(default_factory=lambda: int(_env("SANDBOX_CPU_S", "120")))
+    # Jobs that look for names (GLiNER with PyTorch loaded): measured 5.7 GB of address space
+    # for about 1.4 GB in use on a document, 6.8 GB for 2.5 GB on audio with speech.
+    names_memory_mb: int = field(default_factory=lambda: int(_env("NAMES_MEMORY_MB", "8192")))
     # Trace master secret (hex, 32+ bytes) and retired ones, comma-separated. Without
     # one, the service makes a temporary key and marks stop decoding after a restart.
     trace_secret: str = field(default_factory=lambda: _env("TRACE_SECRET", ""))

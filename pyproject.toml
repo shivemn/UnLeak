@@ -80,7 +80,8 @@ shield = [
 ]
 # TrustMark base layer (PyTorch; weights fetched from Adobe's model host).
 trustmark = ["trustmark>=0.9"]
-ner = ["gliner>=0.2"]
+# Names, addresses and organisations (GLiNER; its pinned model runs as ONNX).
+ner = ["gliner>=0.2.30,<0.3"]
 dev = [
   "pytest>=8.0",
   "hypothesis>=6.100",
