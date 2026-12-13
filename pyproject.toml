@@ -112,7 +112,7 @@ select = ["E", "F", "I", "B", "UP", "S"]
 ignore = ["S101", "B008"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["unleak", "corpus", "corpus_images", "corpus_scans", "corpus_videos"]
+known-first-party = ["unleak", "corpus", "corpus_embedded", "corpus_images", "corpus_scans", "corpus_videos"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["S105", "S106", "S108", "E501"]
