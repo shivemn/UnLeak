@@ -39,6 +39,11 @@ class FileKind(str, Enum):
     MOV = "mov"
     WEBM = "webm"
     MKV = "mkv"
+    WAV = "wav"
+    MP3 = "mp3"
+    FLAC = "flac"
+    OGG = "ogg"
+    M4A = "m4a"
     UNKNOWN = "unknown"
 
 
@@ -59,6 +64,7 @@ class EntityType(str, Enum):
     ADDRESS = "address"
     ORGANISATION = "organisation"
     OTP = "otp"
+    NUMBER = "number"  # a long run of digits read out in speech: account, card or reference numbers
     # Visual entities, found by detectors rather than text recognisers.
     FACE = "face"
     PLATE = "plate"
@@ -71,6 +77,7 @@ class EntityType(str, Enum):
 
 IMAGE_KINDS = frozenset({"jpeg", "png", "webp", "tiff", "heic"})
 VIDEO_KINDS = frozenset({"mp4", "mov", "webm", "mkv"})
+AUDIO_KINDS = frozenset({"wav", "mp3", "flac", "ogg", "m4a"})
 
 
 class _Model(BaseModel):

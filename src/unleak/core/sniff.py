@@ -48,8 +48,18 @@ def _signatures(head: bytes) -> set[FileKind]:
             found.add(FileKind.HEIC)
         elif brand == b"qt  ":
             found.add(FileKind.MOV)
+        elif brand in (b"M4A ", b"M4B "):
+            found.add(FileKind.M4A)
         elif brand in _MP4_BRANDS or brand.startswith(b"3g"):
             found.add(FileKind.MP4)
+    if head[:4] == b"RIFF" and head[8:12] == b"WAVE":
+        found.add(FileKind.WAV)
+    if head.startswith(b"fLaC"):
+        found.add(FileKind.FLAC)
+    if head.startswith(b"OggS"):
+        found.add(FileKind.OGG)
+    if head.startswith(b"ID3") or (len(head) > 1 and head[0] == 0xFF and head[1] & 0xE6 == 0xE2):
+        found.add(FileKind.MP3)  # an ID3 tag, or an MPEG audio layer 3 frame header
     if head.startswith(b"\x1a\x45\xdf\xa3"):  # EBML: Matroska, or WebM (a Matroska profile)
         found.add(FileKind.WEBM if b"webm" in head[:64] else FileKind.MKV)
     if head.startswith(b"PK\x03\x04"):
