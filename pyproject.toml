@@ -18,7 +18,8 @@ classifiers = [
 ]
 dependencies = [
   "pydantic>=2.7",
-  "pymupdf>=1.24",
+  # 2.0 to 2.2 move the text after a redaction left by one character, partly under the box.
+  "pymupdf>=1.24,<2",
   "pikepdf>=9.0",
   "pypdfium2>=4.30",
   "python-docx>=1.1",

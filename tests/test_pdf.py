@@ -72,3 +72,24 @@ def test_partial_aadhaar_keeps_last_four():
     text = "".join(p.get_text() for p in fitz.open(stream=out, filetype="pdf"))
     assert "XXXX XXXX " + corpus.AADHAAR[-4:] in text
     assert corpus.AADHAAR not in text
+
+
+def test_text_after_a_redaction_stays_where_it_was():
+    """PyMuPDF 2.0-2.2 close the gap left by removed text one character short, so the
+    rest of the line slides under the box; the words after it must not move."""
+    import pymupdf
+
+    from unleak import pipeline
+
+    doc = pymupdf.open()
+    doc.new_page().insert_text((72, 72), "The lease was signed by ABCPE1234F in March.", fontsize=11)
+    data = doc.tobytes()
+
+    def where(pdf: bytes, word: str) -> float:
+        with pymupdf.open(stream=pdf, filetype="pdf") as d:
+            return next(w[0] for w in d[0].get_text("words") if w[4] == word)
+
+    result = pipeline.remove(data)
+    assert b"ABCPE1234F" not in result.output
+    assert abs(where(result.output, "in") - where(data, "in")) < 0.5
+    assert abs(where(result.output, "March.") - where(data, "March.")) < 0.5
