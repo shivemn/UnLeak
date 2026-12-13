@@ -6,6 +6,7 @@ namespaces; skipped otherwise.
 """
 
 import json
+import os
 import subprocess
 import sys
 import textwrap
@@ -132,3 +133,37 @@ def test_wall_time_limit(env):
     cmd = cmd[:cmd.index("--") + 1] + [sys.executable, "-c", "import time; time.sleep(30)"]
     result = subprocess.run(cmd, capture_output=True, timeout=60, check=False)  # noqa: S603
     assert result.returncode != 0
+
+
+@pytest.mark.skipif(os.geteuid() != 0, reason="needs root to hand the job folder to another user")
+def test_the_stage_never_runs_as_root_outside(tmp_path):
+    """The worker runs nsjail as root; the stage must map to the job folder's owner
+    outside the jail, not to root (nsjail's default for a bare --user). Laid out as in
+    production: a scratch area owned by an ordinary user, under a folder anyone can pass."""
+    import shutil
+    import tempfile
+
+    base = Path(tempfile.mkdtemp(dir="/var/tmp"))  # noqa: S108 - a throwaway folder for this test
+    try:
+        os.chmod(base, 0o755)  # noqa: S103 - must be passable by the unprivileged stage user, as /scratch's parent is
+        settings = Settings(database_url=f"sqlite:///{tmp_path}/jobs.db", scratch_root=str(base / "scratch"),
+                            sandbox="nsjail")
+        store = JobStore(settings.database_url)
+        scratch = Scratch(settings.scratch_root)
+        job = store.create("pdf", "auto", 1)
+        folder = scratch.create(job.id)
+        for path in (base / "scratch", folder):
+            os.chown(path, 65534, 65534)
+        cmd = jail.command(TaskMessage(job_id=job.id, stage="detect"), settings, 1024, 30, 30, 1)
+        cmd = cmd[:cmd.index("--") + 1] + ["/bin/sh", "-c", "id -u; cat /proc/self/uid_map"]
+        # This machine's Python may sit in a folder only root can enter; the shell needs none of it.
+        while "--bindmount_ro" in cmd:
+            i = cmd.index("--bindmount_ro")
+            del cmd[i:i + 2]
+        result = subprocess.run(cmd, capture_output=True, timeout=60, check=False)  # noqa: S603
+        assert result.returncode == 0, result.stderr.decode()[-400:]
+        uid, *mapping = result.stdout.decode().split()
+        assert uid == "65534" and mapping[:2] == ["65534", "65534"]
+        assert b"root-level access" not in result.stderr
+    finally:
+        shutil.rmtree(base, ignore_errors=True)

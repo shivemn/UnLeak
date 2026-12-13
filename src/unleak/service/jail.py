@@ -64,7 +64,9 @@ def command(task: TaskMessage, settings, memory_mb: int, cpu_s: int, wall_s: flo
         nsjail, "--mode", "o", "--quiet",
         "--chroot", "/",                      # the whole system, read-only
         # Whoever owns the job folder (the image's unleak user), so the stage can use its files.
-        "--user", str(owner.st_uid), "--group", str(owner.st_gid),
+        # inside:outside:count, spelled out: "--user N" alone maps N to whoever runs nsjail,
+        # which in the worker is root.
+        "--user", f"{owner.st_uid}:{owner.st_uid}:1", "--group", f"{owner.st_gid}:{owner.st_gid}:1",
         "--hostname", "unleak-stage",
         "--cwd", JAIL_TMP,
         "--time_limit", str(int(wall_s)),
