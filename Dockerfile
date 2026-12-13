@@ -5,6 +5,17 @@
 ARG SHIELD=1
 ARG SPEECH=1
 
+# nsjail (the stage sandbox), built from Google's source at a pinned release commit,
+# on the same base as the runtime so its shared libraries match.
+FROM python:3.12-slim AS nsjail
+ARG NSJAIL_COMMIT=f78475530b46d0186111a9096b30725f816b55fe
+RUN apt-get update && apt-get install -y --no-install-recommends autoconf bison flex gcc g++ git \
+      ca-certificates libprotobuf-dev libnl-route-3-dev libtool make pkg-config protobuf-compiler \
+ && rm -rf /var/lib/apt/lists/*
+RUN git clone --depth 1 --branch 3.6 https://github.com/google/nsjail /nsjail \
+ && cd /nsjail && test "$(git rev-parse HEAD)" = "$NSJAIL_COMMIT" \
+ && make -j"$(nproc)" && strip nsjail
+
 FROM python:3.12-slim AS build
 ARG SHIELD
 # A compiler, for the few dependencies that build from source on ARM64 (Oracle A1).
@@ -24,8 +35,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 \
     OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 \
     UNLEAK_SCRATCH_ROOT=/scratch UNLEAK_MODEL_DIR=/models HF_HOME=/tmp/hf HF_HUB_OFFLINE=1 \
     UNLEAK_DATABASE_URL=sqlite:////data/unleak.db
-RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 \
+RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 libnl-route-3-200 \
+      $(apt-cache search --names-only '^libprotobuf[0-9]+(t64)?$' | cut -d' ' -f1 | sort | tail -1) \
  && rm -rf /var/lib/apt/lists/*
+COPY --from=nsjail /nsjail/nsjail /usr/local/bin/nsjail
 RUN --mount=type=bind,from=build,source=/wheels,target=/wheels \
     extras=server; models=""; [ "$SHIELD" = 1 ] && extras=server,shield && models=--shield; \
     [ "$SPEECH" = 1 ] && models="$models --speech"; \

@@ -10,7 +10,7 @@ x-app: &app
   read_only: true
   cap_drop: [ALL]
   security_opt: ["no-new-privileges:true"]
-  environment:
+  environment: &env
     UNLEAK_DATABASE_URL: postgresql+psycopg://unleak:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/unleak
     UNLEAK_REDIS_URL: redis://valkey:6379/0
     UNLEAK_EXECUTION: streams
@@ -45,6 +45,17 @@ services:
   worker:
     <<: *app
     command: ["unleak", "worker"]
+    # Each stage runs in nsjail: no network, a read-only system, only its own job folder.
+    # Making those namespaces needs the worker to start as root with a few capabilities
+    # (below) and without Docker's seccomp and AppArmor profiles; the stage itself then
+    # runs as the unprivileged unleak user under nsjail's own limits and seccomp filter.
+    # If a host cannot allow this, set UNLEAK_SANDBOX: process (resource limits only).
+    user: "0"
+    cap_add: [SYS_ADMIN, SETUID, SETGID, SYS_CHROOT, DAC_OVERRIDE, KILL]
+    security_opt: ["no-new-privileges:true", "seccomp=unconfined", "apparmor=unconfined"]
+    environment:
+      <<: *env
+      UNLEAK_SANDBOX: nsjail
     deploy:
       replicas: 1   # 2 OCPU / 12 GB: one worker beside the API; raise on bigger hosts
     cpus: 2.0       # shares the cores with the API; Shield uses two threads

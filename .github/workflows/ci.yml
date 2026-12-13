@@ -29,6 +29,15 @@ jobs:
           key: models-${{ runner.arch }}-${{ hashFiles('src/unleak/formats/audio/speech.py', 'src/unleak/formats/image/models.py') }}
       - run: unleak models --speech
       - run: ruff check src tests scripts
+      # nsjail, for the sandbox tests (Ubuntu 24.04 restricts user namespaces by default).
+      - name: Build nsjail
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q autoconf bison flex libprotobuf-dev libnl-route-3-dev libtool protobuf-compiler
+          git clone -q --depth 1 --branch 3.6 https://github.com/google/nsjail "$RUNNER_TEMP/nsjail"
+          make -C "$RUNNER_TEMP/nsjail" -j"$(nproc)" > /dev/null
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          echo "UNLEAK_NSJAIL=$RUNNER_TEMP/nsjail/nsjail" >> "$GITHUB_ENV"
       - run: pytest -q
 
   image:
@@ -42,5 +51,13 @@ jobs:
           docker run -d --name unleak-ci -p 8000:8000 unleak:ci
           for i in $(seq 1 30); do curl -fs localhost:8000/healthz && break; sleep 1; done
           curl -fs localhost:8000/healthz || { docker logs unleak-ci; exit 1; }
+      - name: Sandbox works with the worker's Compose settings
+        run: |
+          docker run --rm --read-only --tmpfs /tmp --user 0 --cap-drop ALL \
+            --cap-add SYS_ADMIN --cap-add SETUID --cap-add SETGID --cap-add SYS_CHROOT \
+            --cap-add DAC_OVERRIDE --cap-add KILL \
+            --security-opt no-new-privileges:true --security-opt seccomp=unconfined \
+            --security-opt apparmor=unconfined unleak:ci \
+            nsjail --mode o --quiet --chroot / --user 10001 --group 10001 -- /bin/sh -c 'id -u; ! getent hosts github.com'
       - name: Model checksums (recorded on first download; pin unpinned ones in the code)
         run: docker run --rm unleak:ci sh -c 'for f in /models/*.sha256 /models/*/*.sha256; do [ -f "$f" ] && echo "$f $(cat "$f")"; done; true'
