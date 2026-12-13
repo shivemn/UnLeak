@@ -133,3 +133,98 @@ def test_queue_ack_removes():
     d = q.consume("w", block_ms=10)[0]
     q.ack(d)
     assert q.depth() == 0 and q.reclaim("w", min_idle_ms=0) == []
+
+
+# ---- encrypted scratch ------------------------------------------------------------------
+
+@pytest.fixture
+def encrypted(tmp_path):
+    from unleak.service.scratch import Scratch
+
+    store = JobStore(f"sqlite:///{tmp_path}/jobs.db", secret=bytes(range(32)))
+    return store, Scratch(tmp_path / "scratch", keys=store.key)
+
+
+def test_scratch_files_are_encrypted_per_job(encrypted, tmp_path):
+    store, scratch = encrypted
+    job = store.create("pdf", "auto", 10)
+    scratch.create(job.id)
+    secret = b"%PDF-1.7 Aadhaar 2345 6789 0124"
+    scratch.write(job.id, "input.bin", secret)
+    raw = (tmp_path / "scratch" / job.id / "input.bin").read_bytes()
+    assert raw.startswith(b"ULK1") and b"Aadhaar" not in raw and b"2345" not in raw
+    assert scratch.read(job.id, "input.bin") == secret
+    other = store.create("pdf", "auto", 10)
+    assert store.key(job.id) != store.key(other.id)
+
+
+def test_a_file_cannot_be_moved_to_another_name_or_job(encrypted, tmp_path):
+    store, scratch = encrypted
+    a, b = store.create("pdf", "auto", 1), store.create("pdf", "auto", 1)
+    for j in (a, b):
+        scratch.create(j.id)
+    scratch.write(a.id, "input.bin", b"one")
+    root = tmp_path / "scratch"
+    (root / a.id / "output.bin").write_bytes((root / a.id / "input.bin").read_bytes())
+    (root / b.id / "input.bin").write_bytes((root / a.id / "input.bin").read_bytes())
+    from cryptography.exceptions import InvalidTag
+
+    with pytest.raises(InvalidTag):
+        scratch.read(a.id, "output.bin")
+    with pytest.raises(InvalidTag):
+        scratch.read(b.id, "input.bin")
+
+
+def test_destroy_forgets_the_key_so_leftovers_are_unreadable(encrypted, tmp_path, monkeypatch):
+    from unleak.service.jobs import JobService
+    from unleak.service.scratch import KeyGone
+    from unleak.service.settings import Settings
+
+    store, scratch = encrypted
+    service = JobService(Settings(), store, scratch)
+    job = store.create("pdf", "auto", 1)
+    scratch.create(job.id)
+    scratch.write(job.id, "input.bin", b"secret")
+    leftover = (tmp_path / "scratch" / job.id / "input.bin").read_bytes()
+    monkeypatch.setattr(scratch, "destroy", lambda job_id: None)  # as if the delete failed (a crash)
+    service.destroy(job.id)
+    assert store.key(job.id) is None
+    with pytest.raises(KeyGone):
+        scratch.read(job.id, "input.bin")
+    assert (tmp_path / "scratch" / job.id / "input.bin").read_bytes() == leftover  # still there, unreadable
+
+
+def test_the_key_is_wrapped_and_needs_the_server_secret(encrypted, tmp_path):
+    store, _ = encrypted
+    job = store.create("pdf", "auto", 1)
+    assert store.key(job.id) not in (store.get(job.id).scratch_key or b"")
+    stranger = JobStore(f"sqlite:///{tmp_path}/jobs.db", secret=bytes(32))
+    from cryptography.exceptions import InvalidTag
+
+    with pytest.raises(InvalidTag):
+        stranger.key(job.id)
+
+
+def test_old_databases_gain_the_key_column(tmp_path):
+    import sqlite3
+
+    db = tmp_path / "old.db"
+    con = sqlite3.connect(db)
+    con.execute("CREATE TABLE jobs (id VARCHAR(36) PRIMARY KEY, state VARCHAR(24), kind VARCHAR(12), "
+                "mode VARCHAR(12), size_bytes INTEGER, attempt INTEGER, version INTEGER, error VARCHAR(200), "
+                "created_at DATETIME, updated_at DATETIME, expires_at DATETIME)")
+    con.commit()
+    con.close()
+    store = JobStore(f"sqlite:///{db}")
+    job = store.create("pdf", "auto", 1)
+    assert store.key(job.id) is not None
+
+
+def test_shared_services_need_a_scratch_secret(tmp_path):
+    from unleak.service.app_state import build_service
+    from unleak.service.settings import Settings
+
+    settings = Settings(database_url=f"sqlite:///{tmp_path}/j.db", scratch_root=str(tmp_path / "s"),
+                        execution="streams", scratch_secret="")
+    with pytest.raises(ValueError, match="UNLEAK_SCRATCH_SECRET"):
+        build_service(settings)

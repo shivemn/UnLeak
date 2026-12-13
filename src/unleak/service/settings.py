@@ -19,7 +19,9 @@ class Settings:
     # "streams" dispatches them to worker pools over Redis Streams.
     execution: str = field(default_factory=lambda: _env("EXECUTION", "inline"))
     scratch_root: str = field(default_factory=lambda: _env("SCRATCH_ROOT", "./scratch"))
-    use_fscrypt: bool = field(default_factory=lambda: _env("FSCRYPT", "0") == "1")
+    # Wraps each job's scratch-file key (64 hex characters). The API and every worker must
+    # share it; required unless everything runs in one process (execution=inline).
+    scratch_secret: str = field(default_factory=lambda: _env("SCRATCH_SECRET", ""))
     # Signing key for download links. Random per process unless set, which is
     # fine for one gateway; set it explicitly when several gateways share links.
     token_key: str = field(default_factory=lambda: _env("TOKEN_KEY", secrets.token_hex(32)))

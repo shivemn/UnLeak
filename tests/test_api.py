@@ -176,3 +176,21 @@ def test_review_keeps_are_applied_by_the_worker_not_the_api(client):
 
     text = pymupdf.open(stream=out, filetype="pdf")[0].get_text()
     assert corpus.EMAIL in text and corpus.PAN not in text
+
+
+def test_isolated_stage_with_encrypted_scratch(settings, monkeypatch, tmp_path):
+    """The parent hands the job's key to the child; files on disk stay encrypted."""
+    monkeypatch.setenv("UNLEAK_SCRATCH_ROOT", settings.scratch_root)
+    store = JobStore(settings.database_url, secret=bytes(range(32)))
+    scratch = Scratch(settings.scratch_root, keys=store.key)
+    queue = StreamQueue(fakeredis.FakeRedis())
+    service = JobService(settings, store, scratch, queue)
+    sample = corpus.clean_pdf()
+    job_id = service.submit(sample.data, JobOptions())
+    for _ in range(3):
+        for d in queue.consume("w", count=5, block_ms=10):
+            process(service, queue, d, isolate=True, settings=settings)
+    assert store.get(job_id).state == "ready"
+    raw = (Path(settings.scratch_root) / job_id / "output.bin").read_bytes()
+    assert raw.startswith(b"ULK1") and b"%PDF" not in raw
+    assert scratch.read(job_id, "output.bin").startswith(b"%PDF")

@@ -34,21 +34,32 @@ def _limit(memory_mb: int, cpu_s: int, threads: int = 1) -> None:
     os.environ.update(OMP_NUM_THREADS=n, OPENBLAS_NUM_THREADS=n, MKL_NUM_THREADS=n)
 
 
-def _child(task_json: str, memory_mb: int, cpu_s: int, threads: int = 1) -> None:
-    """Runs one stage's work only: no job store, no queue (see ``stages``)."""
-    _limit(memory_mb, cpu_s, threads)
+def run_stage(task_json: str, key: bytes | None) -> None:
+    """One stage's work, and nothing else: no job store, no queue (see ``stages``).
+    ``key`` is the job's scratch key, handed over by the parent; None for unencrypted
+    scratch (local use and tests)."""
     from unleak.service import stages
-    from unleak.service.app_state import build_keyring, build_scratch
+    from unleak.service.app_state import build_keyring
+    from unleak.service.scratch import Scratch
     from unleak.service.settings import Settings
 
     settings = Settings()
     task = TaskMessage.model_validate_json(task_json)
-    stages.run(task.stage, stages.Work(build_scratch(settings), task.job_id, settings, build_keyring(settings)))
+    keys = (lambda job_id: key if job_id == task.job_id else None) if key is not None else None
+    scratch = Scratch(settings.scratch_root, keys=keys)
+    stages.run(task.stage, stages.Work(scratch, task.job_id, settings, build_keyring(settings)))
 
 
-def run_isolated(task: TaskMessage, memory_mb: int, cpu_s: int, wall_s: float, threads: int = 1) -> None:
+def _child(task_json: str, key: bytes | None, memory_mb: int, cpu_s: int, threads: int = 1) -> None:
+    _limit(memory_mb, cpu_s, threads)
+    run_stage(task_json, key)
+
+
+def run_isolated(task: TaskMessage, key: bytes | None, memory_mb: int, cpu_s: int, wall_s: float,
+                 threads: int = 1) -> None:
     ctx = mp.get_context("spawn")
-    proc = ctx.Process(target=_child, args=(task.model_dump_json(), memory_mb, cpu_s, threads))
+    # The key travels through the process pipe, never on a command line or in the environment.
+    proc = ctx.Process(target=_child, args=(task.model_dump_json(), key, memory_mb, cpu_s, threads))
     proc.start()
     proc.join(wall_s)
     if proc.is_alive():
@@ -106,7 +117,8 @@ def process(service, queue: StreamQueue, d: Delivery, isolate: bool, settings) -
             if service.ready_for(d.task):
                 job = service.store.get(d.task.job_id)
                 service.scratch.remove(d.task.job_id, stages.RESULT)
-                run_isolated(d.task, *limits(d.task.stage, settings, job.kind if job else None))
+                key = service.store.key(d.task.job_id) if service.scratch.keys else None
+                run_isolated(d.task, key, *limits(d.task.stage, settings, job.kind if job else None))
                 service.commit(d.task, service.scratch.read_json(d.task.job_id, stages.RESULT))
         else:
             service.handle(d.task)

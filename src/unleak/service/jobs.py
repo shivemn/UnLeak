@@ -162,6 +162,7 @@ class JobService:
         self.destroy(job_id)
 
     def destroy(self, job_id: str) -> None:
+        self.store.forget_key(job_id)  # first: from here on, any leftover file is unreadable
         self.scratch.destroy(job_id)
         job = self.store.get(job_id)
         if job is None or job.state == State.DESTROYED.value:
