@@ -45,6 +45,7 @@ def redact(
     review: bool = typer.Option(False, help="Confirm each detection before redacting."),
     partial_aadhaar: bool = typer.Option(False, help="Keep the last 4 Aadhaar digits (masked Aadhaar)."),
     only: list[EntityType] = typer.Option(None, help="Only these entity types."),
+    names: bool = typer.Option(False, help="Also find names and addresses (needs unleak[ner] and its model)."),
     image_mode: ImageMode = typer.Option(ImageMode.AUTO, "--mode", help="Images: photo, screenshot or id_copy."),
     stamp: str = typer.Option(None, help="ID copy mode: recipient and purpose, e.g. 'HDFC Bank KYC'."),
     blur_faces: bool = typer.Option(False, help="Blur faces instead of filling them (photos only)."),
@@ -57,7 +58,7 @@ def redact(
 ):
     """Redact personal data from FILE and verify the result."""
     data = _read(file)
-    options = JobOptions(entities=tuple(only) if only else None, partial_aadhaar=partial_aadhaar,
+    options = JobOptions(entities=tuple(only) if only else None, partial_aadhaar=partial_aadhaar, use_ner=names,
                          image_mode=image_mode, stamp=stamp, blur_faces=blur_faces, drop_audio=drop_audio)
     try:
         outcome = pipeline.detect(data, options)

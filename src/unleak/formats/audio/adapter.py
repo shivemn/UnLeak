@@ -71,8 +71,9 @@ def ranges(plan: Plan, part: str = PART) -> list[tuple[float, float]]:
             if e.location.part == part and e.location.start is not None and e.location.end is not None]
 
 
-def detections(samples: np.ndarray, entities, part: str = PART) -> tuple[list[Detection], list[str], int]:
-    found, text = detect.find(samples, entities)
+def detections(samples: np.ndarray, entities, part: str = PART,
+               use_ner: bool = False) -> tuple[list[Detection], list[str], int]:
+    found, text = detect.find(samples, entities, use_ner)
     dets, secrets = [], []
     for s in found:
         keep = 4 if s.entity.value in ("aadhaar", "card") else 0
@@ -132,7 +133,7 @@ class AudioAdapter:
             if not speech.ready():
                 return DetectResult([], [], notes=[NOT_READY])
             samples = io.decode_16k(f.src)
-        dets, secrets, n_words = detections(samples, options.entities)
+        dets, secrets, n_words = detections(samples, options.entities, use_ner=options.use_ner)
         return DetectResult(dets, secrets, notes=[
             f"audio: {info.duration:.1f} s, {n_words} words transcribed ({speech.model_name()})"])
 

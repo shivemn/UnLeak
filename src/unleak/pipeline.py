@@ -75,8 +75,13 @@ def detect(data: bytes, options: JobOptions | None = None) -> DetectOutcome:
                       partial_aadhaar=partial, blur_faces=options.blur_faces)
     if found.extra_edits:
         plan = extend_plan(plan, found.extra_edits)
-    return DetectOutcome(kind, found.detections, plan, found.secrets, frozenset(found.kept),
-                         list(found.notes))
+    notes = list(found.notes)
+    if options.use_ner:
+        from unleak.core.pii.engine import ner
+
+        if ner() is None:
+            notes.append("names and addresses not checked: the NER model is not available (unleak[ner])")
+    return DetectOutcome(kind, found.detections, plan, found.secrets, frozenset(found.kept), notes)
 
 
 def kept_tokens(detections: list[Detection]) -> frozenset[str]:

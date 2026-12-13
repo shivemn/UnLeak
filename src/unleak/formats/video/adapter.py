@@ -165,7 +165,7 @@ class VideoAdapter:
 
             with _Files(data) as f:
                 said, said_secrets, n_words = audio.detections(audio_io.decode_16k(f.src), options.entities,
-                                                               part=AUDIO_PART)
+                                                               part=AUDIO_PART, use_ner=options.use_ner)
             detections += said
             secrets += said_secrets
             notes.append(f"speech: {n_words} words transcribed, {len(said)} identifier(s) heard")

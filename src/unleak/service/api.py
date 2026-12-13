@@ -182,10 +182,11 @@ def create_app(settings: Settings | None = None, service: JobService | None = No
                          partial_aadhaar: bool = Form(False), stamp: str | None = Form(None),
                          trace_to: str | None = Form(None), trace_purpose: str | None = Form(None),
                          shield: bool = Form(False), shield_strength: str = Form("standard"),
-                         shield_faces_only: bool = Form(False), drop_audio: bool = Form(False)):
+                         shield_faces_only: bool = Form(False), drop_audio: bool = Form(False),
+                         names: bool = Form(False)):
         options = _options(mode, image_mode, blur_faces, partial_aadhaar, stamp, trace_to, trace_purpose,
                            shield=shield, shield_strength=shield_strength, shield_faces_only=shield_faces_only,
-                           drop_audio=drop_audio)
+                           drop_audio=drop_audio, use_ner=names)
         data = await _read(file)
         if options.shield and not kind_is_image(data):
             raise HTTPException(415, "Shield protects images only")
