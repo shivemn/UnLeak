@@ -27,13 +27,13 @@ class Clip:
     card_frames: range  # frames that show the Aadhaar card
 
 
-def _frames():
+def _frames(fps: int = FPS, seconds: int = SECONDS):
     """The photo scene (face, car with plate, sign with a phone number), filmed with a
     slow pan; a SPECIMEN Aadhaar card is held up from 1.0 s to 2.5 s."""
     scene = Image.fromarray(photo_scene(1100, 756)[0])
-    card = range(FPS, int(2.5 * FPS))
+    card = range(fps, int(2.5 * fps))
     faces = {}
-    n = FPS * SECONDS
+    n = fps * seconds
     for i in range(n):
         x = round(PAN * i / (n - 1))
         img = scene.crop((x, 40, x + W, 40 + H))
@@ -47,7 +47,22 @@ def _frames():
     return faces, card
 
 
-def _encode(container: str, codec: str, rotate: int = 0, audio: bool = True, gps: bool = True) -> bytes:
+def _speech() -> np.ndarray:
+    """The committed speech fixture (19 s, 16 kHz mono) as float32 at 48 kHz."""
+    import av
+
+    path = os.path.join(os.path.dirname(__file__), "fixtures", "speech_kyc.flac")
+    out = []
+    with av.open(path) as c:
+        resampler = av.AudioResampler(format="flt", layout="mono", rate=48000)
+        for frame in c.decode(audio=0):
+            out += [f.to_ndarray().reshape(-1) for f in resampler.resample(frame)]
+        out += [f.to_ndarray().reshape(-1) for f in resampler.resample(None)]
+    return np.concatenate(out).astype(np.float32)
+
+
+def _encode(container: str, codec: str, rotate: int = 0, audio: bool = True, gps: bool = True,
+            speech: bool = False) -> bytes:
     """``rotate``: the rotation flag. As phones do, frames are stored turned the other
     way, so the clip still plays upright."""
     import av
@@ -59,20 +74,24 @@ def _encode(container: str, codec: str, rotate: int = 0, audio: bool = True, gps
         with av.open(path, "w") as out:
             if gps:
                 out.metadata["location"] = "+19.0760+072.8777/"
-            v = out.add_stream(codec, rate=FPS)
+            fps, seconds = (2, 20) if speech else (FPS, SECONDS)
+            v = out.add_stream(codec, rate=fps)
             v.codec_context.width, v.codec_context.height, v.codec_context.pix_fmt = w, h, "yuv420p"
             if rotate:
                 v.set_display_rotation(rotate)
             a = out.add_stream("libopus" if container == "webm" else "aac", rate=48000) if audio else None
-            for arr in _frames():
+            for arr in _frames(fps, seconds):
                 stored = np.ascontiguousarray(np.rot90(arr, -k)) if k else arr
                 for p in v.encode(av.VideoFrame.from_ndarray(stored, format="rgb24")):
                     out.mux(p)
             for p in v.encode():
                 out.mux(p)
             if a is not None:
-                t = np.arange(48000 * SECONDS) / 48000
-                tone = (np.sin(2 * np.pi * 440 * t) * 0.2).astype(np.float32)[None, :]
+                if speech:
+                    tone = _speech()[None, :]
+                else:
+                    t = np.arange(48000 * seconds) / 48000
+                    tone = (np.sin(2 * np.pi * 440 * t) * 0.2).astype(np.float32)[None, :]
                 frame = av.AudioFrame.from_ndarray(tone, format="flt", layout="mono")
                 frame.sample_rate, frame.pts = 48000, 0
                 for p in a.encode(frame):
@@ -90,6 +109,11 @@ def _faces_and_card():
             next(gen)
         except StopIteration as stop:
             return stop.value
+
+
+def speech_clip(container: str = "mp4") -> bytes:
+    """20 s at 2 fps whose soundtrack is the speech fixture (Aadhaar, phone, OTP read out)."""
+    return _encode(container, "libvpx-vp9" if container == "webm" else "libx264", speech=True, gps=False)
 
 
 def clip(container: str = "mp4", rotate: int = 0, audio: bool = True, gps: bool = True) -> Clip:

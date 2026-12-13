@@ -133,7 +133,10 @@ def test_timing_audio_and_metadata(clip, redacted):
     assert not [k for k in b.metadata if "location" in k]
     notes = " ".join(redacted.quality.notes)
     assert "audio copied unchanged" in notes
-    assert [f for f in redacted.verify.findings if f.type is FindingType.NOT_CHECKED]  # speech is not checked yet
+    from unleak.formats.audio import speech
+
+    unchecked = [f for f in redacted.verify.findings if f.type is FindingType.NOT_CHECKED]
+    assert bool(unchecked) is not speech.ready()  # the sound is listened to when the speech model is there
 
 
 def test_audit_reports_gps_and_visible_people(clip):
