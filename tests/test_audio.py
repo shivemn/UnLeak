@@ -248,3 +248,116 @@ def test_worker_gives_audio_the_media_limits():
 
     s = Settings()
     assert limits("detect", s, "mp3")[0] == s.video_memory_mb
+
+
+# ---- addresses, names and harder audio ---------------------------------------------------
+
+@pytest.mark.parametrize("said,expected", [
+    ("mail me at rahul dot sharma at the rate example dot com please", "rahul.sharma@example.com"),
+    ("email rahul.sharma at the rate example.com", "rahul.sharma@example.com"),
+    ("contact priya underscore k at the rate of gmail dot co dot in", "priya_k@gmail.co.in"),
+    ("my UPI is rahul dot s at okaxis.", "rahul.s@okaxis"),
+    ("pay rahul at occaxis", "rahul@okaxis"),  # a misheard handle
+])
+def test_spoken_addresses_are_put_back_together(said, expected):
+    assert expected in normalise(_words(said)).text
+
+
+@pytest.mark.parametrize("said", ["let us meet at five dot thirty", "she was at home", "look at that dot over there"])
+def test_ordinary_speech_is_not_made_into_addresses(said):
+    assert "@" not in normalise(_words(said)).text
+
+
+def test_an_address_spans_the_words_that_said_it():
+    from unleak.formats.audio import detect
+
+    words = _words("hi email rahul dot sharma at the rate example dot com thanks")
+    found, _ = detect.find_in_words(words)
+    email = next(s for s in found if s.entity is EntityType.EMAIL)
+    assert email.start == pytest.approx(2 - detect.PAD_BEFORE) and email.end == pytest.approx(10.5 + detect.PAD_AFTER)
+
+
+def test_names_in_speech_with_a_name_model(monkeypatch):
+    from unleak.core.pii import engine
+    from unleak.core.pii.recognisers import Match
+    from unleak.formats.audio import detect
+
+    class FakeNames:
+        name = "fake"
+
+        def find(self, text):
+            i = text.find("Rahul Sharma")
+            return [Match(EntityType.PERSON, i, i + 12, 0.9, "fake")] if i >= 0 else []
+
+    monkeypatch.setattr(engine, "_ner", FakeNames())
+    monkeypatch.setattr(engine, "_ner_tried", True)
+    words = _words("hi this is Rahul Sharma calling")
+    found, _ = detect.find_in_words(words, use_ner=True)
+    person = [s for s in found if s.entity is EntityType.PERSON]
+    assert person and person[0].start == pytest.approx(3 - detect.PAD_BEFORE)
+    assert not [s for s in detect.find_in_words(words)[0] if s.entity is EntityType.PERSON]  # only when asked
+
+
+def test_names_are_said_to_be_unchecked_when_the_model_is_missing(monkeypatch):
+    import corpus
+    from unleak.core.pii import engine
+
+    monkeypatch.setattr(engine, "_ner", None)
+    monkeypatch.setattr(engine, "_ner_tried", True)
+    notes = pipeline.detect(corpus.text_sample().data, JobOptions(use_ner=True)).notes
+    assert any("names and addresses not checked" in n for n in notes)
+
+
+def test_names_in_documents_with_a_name_model(monkeypatch):
+    from unleak.core.pii import engine
+    from unleak.core.pii.recognisers import Match
+
+    class FakeNames:
+        name = "fake"
+
+        def find(self, text):
+            i = text.find("Rahul Sharma")
+            return [Match(EntityType.PERSON, i, i + 12, 0.9, "fake")] if i >= 0 else []
+
+    monkeypatch.setattr(engine, "_ner", FakeNames())
+    monkeypatch.setattr(engine, "_ner_tried", True)
+    result = pipeline.remove(b"Letter from Rahul Sharma, Pune.\n", JobOptions(use_ner=True))
+    assert b"Rahul Sharma" not in result.output and b"Pune" in result.output
+
+
+@needs_speech
+def test_spoken_contact_details_are_bleeped():
+    result = pipeline.remove(_fixture("speech_contact"))
+    assert result.verify.clean
+    heard = _heard(result.output)
+    for value in ("rahul.sharma@example.com", "okaxis", "1234"):
+        assert compact(value) not in heard, value
+    assert compact("calling about my order") in heard
+
+
+def _degrade(samples: np.ndarray, how: str) -> np.ndarray:
+    from scipy.signal import butter, resample_poly, sosfiltfilt
+
+    rng = np.random.default_rng(0)
+    if how == "phone":
+        x = resample_poly(samples, 1, 2)
+        x = sosfiltfilt(butter(4, [300, 3400], btype="band", fs=8000, output="sos"), x)
+        return resample_poly(x, 2, 1).astype(np.float32)
+    n = np.cumsum(rng.normal(0, 1, samples.size))
+    n -= np.convolve(n, np.ones(400) / 400, "same")
+    n /= np.std(n) + 1e-9
+    return (samples + n * np.sqrt(np.mean(samples**2) / 10 ** (float(how) / 10))).astype(np.float32)
+
+
+@needs_speech
+@pytest.mark.parametrize("how", ["10", "0", "phone"])
+def test_noisy_and_phone_quality_speech(how):
+    """Background noise at 10 and 0 dB (as loud as the voice), and an 8 kHz phone line."""
+    from unleak.formats.audio import detect
+
+    with _File(_fixture()) as path:
+        samples = aio.decode_16k(path)
+    found, _ = detect.find(_degrade(samples, how))
+    got = {s.entity for s in found}
+    assert {EntityType.AADHAAR, EntityType.PHONE} <= got
+    assert EntityType.OTP in got or EntityType.NUMBER in got  # the OTP is caught either way

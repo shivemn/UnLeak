@@ -7,7 +7,10 @@ Runtime on phonemes from espeak-ng, the same way Piper phonemises.
     apt install espeak-ng
     curl -LO https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_US-lessac-medium.tar.bz2
     tar xjf vits-piper-en_US-lessac-medium.tar.bz2
-    python scripts/make_speech_fixtures.py vits-piper-en_US-lessac-medium
+    python scripts/make_speech_fixtures.py vits-piper-en_US-lessac-medium [name ...]
+
+With names (e.g. speech_contact), only those fixtures are made: Piper's output varies
+from run to run, so remaking the others would change files the tests rely on.
 
 The files are committed, so tests need neither espeak-ng nor the voice.
 """
@@ -32,6 +35,13 @@ SCRIPTS = {
         "You can call me on nine eight seven six five, four three two one zero.",
         "The one time password is four eight two nine one three.",
         "Thank you, the weather is lovely today.",
+    ],
+    "speech_contact": [
+        "Hi, this is Rahul Sharma, calling about my order.",
+        "You can email me at rahul dot sharma at the rate example dot com.",
+        "Or pay me on U P I, rahul dot s at okaxis.",
+        "My PAN is A B C P E one two three four F.",
+        "Thanks a lot, bye.",
     ],
     "speech_clean": [
         "Hello, this is a specimen recording for testing.",
@@ -75,8 +85,11 @@ def main() -> int:
     import av
 
     voice = Path(sys.argv[1])
+    only = set(sys.argv[2:])
     OUT.mkdir(parents=True, exist_ok=True)
     for name, sentences in SCRIPTS.items():
+        if only and name not in only:
+            continue
         audio, rate = synthesise(voice, sentences)
         pcm = (np.clip(audio / max(1e-6, np.abs(audio).max()) * 0.8, -1, 1) * 32767).astype(np.int16)
         path = OUT / f"{name}.flac"
