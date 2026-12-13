@@ -164,6 +164,7 @@ def shield_cmd(
     work_size: int = typer.Option(512, help="Long side, in pixels, the encoders see."),
     encoder: list[str] = typer.Option(None, help="Encoders to attack: sd (default), sdxl; repeat for both."),
     check: bool = typer.Option(False, help="Also report what the VAE reconstructs from each image."),
+    guard_inpainting: bool = typer.Option(False, help="Also aim at editors that keep the face and repaint the rest."),
     as_json: bool = typer.Option(False, "--json", help="Print the full report as JSON."),
 ):
     """Protect a photo against AI editing (face swaps, undressing, inpainting)."""
@@ -175,6 +176,7 @@ def shield_cmd(
         with typer.progressbar(length=steps, label="Shielding", file=sys.stderr) as bar:
             done = core.shield(data, strength=strength, faces_only=faces_only, steps=steps, work_size=work_size,
                                surrogates=tuple(encoder) if encoder else None, check=check,
+                               guard_inpainting=guard_inpainting,
                                progress=lambda i, n: bar.update(1))
     except (UnsupportedFile, ModelUnavailable, core.ShieldError, ValueError) as exc:
         _fail(str(exc))
@@ -190,6 +192,8 @@ def shield_cmd(
     typer.secho(f"Shielded -> {target} ({done.level} protection, {done.psnr_db} dB PSNR)", fg=colour)
     typer.echo(f"  protection  as saved {p['as_saved']:.2f}   after JPEG 75 {p['jpeg_75']:.2f}   "
                f"at half size {p['half_size']:.2f}   (0 none, 1 full)")
+    if "inpaint_view" in p:
+        typer.echo(f"  as an inpainting editor sees it (face kept, rest repainted) {p['inpaint_view']:.2f}")
     rec = done.report.get("reconstruction")
     if rec:
         typer.echo(f"  {rec['encoder']} VAE reconstruction  original {rec['original_db']} dB   "

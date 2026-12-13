@@ -73,8 +73,26 @@ def protection(models, x, x0, goal) -> float:
     return float(np.mean([max(0.0, (a - b) / a) if a > 0 else 0.0 for a, b in zip(d0, d, strict=True)]))
 
 
-def _robustness(models, out: bytes, x0, goal, hw) -> dict:
-    """Protection measured on the saved file, and after what an upload does to it."""
+def _kept_area_protection(models, x, x0, goal, keep, hw) -> float:
+    """``protection`` as an inpainting editor sees the photo (faces kept, the rest grey),
+    counted over the kept area: the grey part is the same with or without Shield."""
+    import torch
+
+    from unleak.shield.attack import _loss, inpaint_view, keep_mask
+
+    mask = keep_mask(keep, hw[0], hw[1], 1.3, "cpu")
+    gains = []
+    with torch.no_grad():
+        for m, t in zip(models, goal, strict=True):
+            d0 = float(_loss(m.encode(inpaint_view(x0.cpu(), mask)), t, mask))
+            d = float(_loss(m.encode(inpaint_view(x, mask)), t, mask))
+            gains.append(max(0.0, (d0 - d) / d0) if d0 > 0 else 0.0)
+    return float(np.mean(gains))
+
+
+def _robustness(models, out: bytes, x0, goal, hw, keep=()) -> dict:
+    """Protection measured on the saved file, after what an upload does to it, and (with
+    ``keep``) as an inpainting editor sees it: faces kept, the rest blanked."""
     import io
 
     from PIL import Image
@@ -88,6 +106,8 @@ def _robustness(models, out: bytes, x0, goal, hw) -> dict:
     half = np.asarray(Image.fromarray(view).resize((max(8, view.shape[1] // 2), max(8, view.shape[0] // 2)),
                                                    Image.LANCZOS))
     result["half_size"] = protection(models, _tensor(half, hw), x0, goal)
+    if keep:
+        result["inpaint_view"] = _kept_area_protection(models, x, x0, goal, keep, hw)
     return {k: round(v, 3) for k, v in result.items()}
 
 
@@ -112,8 +132,12 @@ def _reconstruction(models, x0, x) -> dict:
 def shield(data: bytes, *, strength: str = "standard", faces_only: bool = False, steps: int = 30,
            eot: bool = True, work_size: int = WORK_SIZE, surrogates: tuple[str, ...] | None = None,
            check: bool = False, threads: int | None = None, seed: int = 0,
-           progress: Callable[[int, int], None] | None = None, device: str | None = None) -> Shielded:
-    """Add a protective perturbation to an image. Same format, size and orientation out."""
+           progress: Callable[[int, int], None] | None = None, device: str | None = None,
+           guard_inpainting: bool = False) -> Shielded:
+    """Add a protective perturbation to an image. Same format, size and orientation out.
+
+    ``guard_inpainting`` also aims at editors that keep the face and repaint the rest
+    (the usual way to put a real face into a fake scene): see ``attack``."""
     import cv2
     import torch
 
@@ -141,10 +165,17 @@ def shield(data: bytes, *, strength: str = "standard", faces_only: bool = False,
         faces = [Box(x0=b.x0 * sx, y0=b.y0 * sy, x1=b.x1 * sx, y1=b.y1 * sy) for b in faces]
     eps = STRENGTHS[strength] / 255.0
     budget = perceptual.budget(small, eps, faces, faces_only)
+    keep: tuple = ()
+    if guard_inpainting:
+        found = faces or [Box(x0=b.x0 * hw[1] / w, y0=b.y0 * hw[0] / h, x1=b.x1 * hw[1] / w, y1=b.y1 * hw[0] / h)
+                          for b in _faces(view)]
+        # No face: an editor keeping "the subject" most likely keeps the middle of the picture.
+        keep = tuple((b.x0, b.y0, b.x1, b.y1) for b in found) or (
+            (hw[1] * 0.3, hw[0] * 0.2, hw[1] * 0.7, hw[0] * 0.8),)
 
     x0 = _tensor(small, hw)
     bt = torch.from_numpy(budget)[None, None]
-    delta = attack.run(x0, bt, models, attack.AttackConfig(steps=steps, eot=eot, seed=seed), progress)
+    delta = attack.run(x0, bt, models, attack.AttackConfig(steps=steps, eot=eot, seed=seed, keep=keep), progress)
     t1 = time.perf_counter()
 
     # Bring the change up to full size and add it to the stored pixels.
@@ -157,12 +188,13 @@ def shield(data: bytes, *, strength: str = "standard", faces_only: bool = False,
     out = write_like(r, pixels, data)
 
     goal = attack.targets(models, *hw)
-    robust = _robustness(models, out, x0, goal, hw)
+    robust = _robustness(models, out, x0, goal, hw, keep)
     step = max(1, int(np.sqrt(h * w / 1_000_000)))
     after = display_rgb8(out)[1]
     report = {
         "strength": strength,
         "faces_only": faces_only,
+        "guard_inpainting": guard_inpainting,
         "faces": len(faces),
         "encoders": [m.name for m in models],
         "steps": steps,
