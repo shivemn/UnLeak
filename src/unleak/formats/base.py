@@ -64,6 +64,10 @@ def _load_builtin() -> None:
         from unleak.formats.image import adapter as _image  # noqa: F401
     except ImportError:
         pass
+    try:  # audio needs PyAV; speech recognition (the speech extra) is checked when used
+        from unleak.formats.audio import adapter as _audio  # noqa: F401
+    except ImportError:
+        pass
     try:  # video needs the image stack and PyAV (the video extra)
         from unleak.formats.video import adapter as _video  # noqa: F401
     except ImportError:
