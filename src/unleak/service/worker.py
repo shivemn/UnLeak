@@ -82,8 +82,13 @@ def serve(isolate: bool = True) -> None:
             last_reap = time.monotonic()
 
 
-def limits(stage: str, settings) -> tuple[int, int, float, int]:
-    """(memory MB, CPU seconds, wall seconds, threads) for one stage."""
+def limits(stage: str, settings, kind: str | None = None) -> tuple[int, int, float, int]:
+    """(memory MB, CPU seconds, wall seconds, threads) for one stage of a job of ``kind``."""
+    from unleak.core.contracts import VIDEO_KINDS
+
+    if kind in VIDEO_KINDS and stage != "shield":
+        return (settings.video_memory_mb, settings.video_cpu_s, settings.video_cpu_s * 1.5,
+                settings.video_threads)
     if stage == "shield":
         # CPU time counts every thread, so the CPU limit binds first when threads > 1.
         return (settings.shield_memory_mb, settings.shield_cpu_s, settings.shield_cpu_s * 1.5,
@@ -94,7 +99,8 @@ def limits(stage: str, settings) -> tuple[int, int, float, int]:
 def process(service, queue: StreamQueue, d: Delivery, isolate: bool, settings) -> None:
     try:
         if isolate:
-            run_isolated(d.task, *limits(d.task.stage, settings))
+            job = service.store.get(d.task.job_id)
+            run_isolated(d.task, *limits(d.task.stage, settings, job.kind if job else None))
         else:
             service.handle(d.task)
         queue.ack(d)

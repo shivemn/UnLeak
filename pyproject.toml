@@ -35,7 +35,7 @@ server = [
   "sqlalchemy>=2.0",
   "psycopg[binary]>=3.2",
   "redis>=5.0",
-  "unleak[image,trace]",
+  "unleak[image,trace,video]",
 ]
 # Photos, screenshots and ID copies. jpeglib (block-level JPEG editing) has no
 # Linux ARM64 wheel and its source package does not build, so it is left out
@@ -51,6 +51,11 @@ image = [
   "tifffile>=2024.1",
   "pillow>=10.1",
   "pillow-heif>=0.16",
+]
+# Video: PyAV bundles FFmpeg (wheels for x86-64 and ARM64).
+video = [
+  "unleak[image]",
+  "av>=14",
 ]
 # Trace: keyed mark, receipts, evidence reports.
 trace = [
@@ -101,7 +106,7 @@ select = ["E", "F", "I", "B", "UP", "S"]
 ignore = ["S101", "B008"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["unleak", "corpus", "corpus_images", "corpus_scans"]
+known-first-party = ["unleak", "corpus", "corpus_images", "corpus_scans", "corpus_videos"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["S105", "S106", "S108", "E501"]

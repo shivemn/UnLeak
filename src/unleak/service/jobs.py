@@ -41,6 +41,15 @@ def kind_is_image(data: bytes) -> bool:
         return False
 
 
+def kind_is_video(data: bytes) -> bool:
+    from unleak.core.contracts import VIDEO_KINDS
+
+    try:
+        return sniff(data).value in VIDEO_KINDS
+    except Exception:  # noqa: BLE001
+        return False
+
+
 class JobService:
     def __init__(self, settings: Settings, store: JobStore, scratch: Scratch, queue=None, keyring=None):
         self.settings = settings
@@ -108,7 +117,11 @@ class JobService:
     def _detect(self, job_id: str) -> None:
         t0 = time.perf_counter()
         options = self._options(job_id)
-        outcome = pipeline.detect(self.scratch.read(job_id, "input.bin"), options)
+        try:
+            outcome = pipeline.detect(self.scratch.read(job_id, "input.bin"), options)
+        except ValueError as exc:  # unreadable, password-protected or too long: retrying will not help
+            self.fail(job_id, str(exc)[:200])
+            return
         self.scratch.write(job_id, "plan.json", outcome.plan.model_dump_json().encode())
         self.scratch.write_json(job_id, "detections.json", [
             {"index": i, "entity": d.entity.value, "part": d.location.part,
