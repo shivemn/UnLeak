@@ -97,6 +97,23 @@ def windows(text: str) -> list[tuple[int, int]]:
     return out
 
 
+def everywhere(text: str, values: dict[str, tuple[EntityType, float]]) -> list[Match]:
+    """Every occurrence, as a whole word, of values the model flagged somewhere. The model
+    judges each place by its context and can flag a name in one sentence and not the
+    same name in the next; once found, a name is removed wherever it appears."""
+    out = []
+    for value, (entity, confidence) in values.items():
+        if len(value.strip()) < 3:
+            continue
+        for m in re.finditer(rf"(?<!\w){re.escape(value)}(?!\w)", text):
+            out.append(Match(entity, m.start(), m.end(), confidence, "gliner"))
+    return out
+
+
+def values_of(text: str, found: list[Match]) -> dict[str, tuple[EntityType, float]]:
+    return {text[m.start:m.end]: (m.entity, m.confidence) for m in found}
+
+
 def merge(found: list[Match]) -> list[Match]:
     """One span per entity where windows overlap: the longest, then the most confident."""
     kept: list[Match] = []
@@ -130,7 +147,8 @@ class GlinerNames:
             for e in ents:
                 found.append(Match(LABELS[e["label"]], offset + e["start"], offset + e["end"],
                                    float(e["score"]), "gliner"))
-        return merge(found)
+        found = merge(found)
+        return merge(found + everywhere(text, values_of(text, found)))
 
 
 def load(model: str | None = None, threshold: float = THRESHOLD) -> GlinerNames:

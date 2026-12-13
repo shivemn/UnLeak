@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Protocol
 
 from unleak.core.contracts import Detection, EntityType, Location, mask
@@ -48,6 +50,45 @@ def ner() -> NerBackend | None:
     return _ner
 
 
+class _Seen:
+    """Names found so far in one document, and the model's answer for each text it read."""
+
+    def __init__(self):
+        self.values: dict = {}
+        self.cache: dict[str, list[Match]] = {}
+        self.again = False  # a name found late also stands in a part already read
+
+
+_seen: ContextVar[_Seen | None] = ContextVar("unleak_names_seen", default=None)
+
+
+@contextmanager
+def one_document() -> Iterator[_Seen]:
+    """Within it, a name found in one part of a document (a page, a header, a sheet) is
+    looked for in every part read afterwards, and each text goes to the model once."""
+    token = _seen.set(_Seen())
+    try:
+        yield _seen.get()
+    finally:
+        _seen.reset(token)
+
+
+def _names(backend: NerBackend, text: str) -> list[Match]:
+    from unleak.core.pii import names
+
+    seen = _seen.get()
+    if seen is None:
+        return backend.find(text)
+    if text not in seen.cache:
+        seen.cache[text] = backend.find(text)
+    found = seen.cache[text]
+    new = {v: e for v, e in names.values_of(text, found).items() if v not in seen.values}
+    if new and any(names.everywhere(t, new) for t in seen.cache if t != text):
+        seen.again = True
+    seen.values.update(new)
+    return names.merge(found + names.everywhere(text, seen.values))
+
+
 def detect_text(
     text: str,
     part: str,
@@ -60,7 +101,7 @@ def detect_text(
     matches = find_all(text, wanted)
     backend = ner() if use_ner else None
     if backend is not None:
-        ner_matches = [m for m in backend.find(text) if wanted is None or m.entity in wanted]
+        ner_matches = [m for m in _names(backend, text) if wanted is None or m.entity in wanted]
         matches = resolve_overlaps(matches + ner_matches)
     return [
         Detection(

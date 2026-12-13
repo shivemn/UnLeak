@@ -69,7 +69,17 @@ def detect(data: bytes, options: JobOptions | None = None) -> DetectOutcome:
     options = options or JobOptions()
     kind = sniff(data)
     adapter = get_adapter(kind)
-    found = adapter.detect(data, options)
+    if options.use_ner:
+        from unleak.core.pii.engine import one_document
+
+        # A name the model noticed only in a later part is looked for again in the parts read
+        # before it: a second pass, needed only then, with the model's answers cached.
+        with one_document() as seen:
+            found = adapter.detect(data, options)
+            if seen.again:
+                found = adapter.detect(data, options)
+    else:
+        found = adapter.detect(data, options)
     partial = options.partial_aadhaar or options.image_mode is ImageMode.ID_COPY
     plan = build_plan(kind, found.detections, entities=options.entities,
                       partial_aadhaar=partial, blur_faces=options.blur_faces)

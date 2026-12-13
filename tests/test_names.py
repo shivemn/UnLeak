@@ -149,3 +149,69 @@ def test_jobs_looking_for_names_get_room_for_the_model():
     assert limits("detect", s, "pdf", names=True)[0] == max(s.sandbox_memory_mb, s.names_memory_mb)
     assert limits("detect", s, "mp3", names=True)[0] >= s.video_memory_mb
     assert limits("shield", s, "jpeg", names=True)[0] == s.shield_memory_mb
+
+
+class _Fickle:
+    """Flags a name only where a cue word is in the same text, as a model judging by context can."""
+
+    name = "fickle"
+
+    def __init__(self, value, cue):
+        self.value, self.cue, self.reads = value, cue, []
+
+    def find(self, text):
+        self.reads.append(text)
+        i = text.find(self.value)
+        if self.cue not in text or i < 0:
+            return []
+        return [Match(EntityType.PERSON, i, i + len(self.value), 0.6, "gliner")]
+
+
+def test_a_name_flagged_once_in_a_text_is_removed_everywhere_in_it():
+    text = "Ravi Shankar called. " + FILLER * 3 + "Later Ravi Shankar wrote again; Ravi Shankarappa did not."
+    finder = _Finder(["Ravi Shankar"])
+    finder.inference = lambda texts, labels, threshold: [  # flags only the first occurrence
+        [{"label": "person", "start": 0, "end": 12, "score": 0.9}] if t.startswith("Ravi") else [] for t in texts]
+    found = names.GlinerNames(finder).find(text)
+    assert [text[m.start:m.end] for m in found] == ["Ravi Shankar"] * 2  # not inside "Ravi Shankarappa"
+    assert found[1].start == text.index("Later Ravi") + 6
+
+
+def test_a_name_noticed_on_a_later_page_is_removed_from_earlier_ones(monkeypatch):
+    import pymupdf
+
+    fickle = _Fickle("Ravi Shankar", "Contact")
+    monkeypatch.setattr(engine, "_ner", fickle)
+    monkeypatch.setattr(engine, "_ner_tried", True)
+    doc = pymupdf.open()
+    doc.new_page().insert_text((72, 72), "The lease was signed by Ravi Shankar in March.", fontsize=11)
+    doc.new_page().insert_text((72, 72), "Contact Ravi Shankar about the deposit.", fontsize=11)
+    result = pipeline.remove(doc.tobytes(), JobOptions(use_ner=True))
+    with pymupdf.open(stream=result.output, filetype="pdf") as out:
+        text = " ".join(page.get_text() for page in out)
+    assert "Ravi" not in text and "lease" in text and "deposit" in text
+    assert len(fickle.reads) == len(set(fickle.reads))  # each text went to the model once
+
+
+def test_no_second_pass_when_nothing_was_found_late(monkeypatch):
+    calls = []
+    real = pipeline.get_adapter
+
+    def counting(kind):
+        adapter = real(kind)
+        detect = adapter.detect
+
+        class Wrapped:
+            def __getattr__(self, name):
+                return getattr(adapter, name)
+
+            def detect(self, data, options):
+                calls.append(1)
+                return detect(data, options)
+        return Wrapped()
+
+    monkeypatch.setattr(pipeline, "get_adapter", counting)
+    monkeypatch.setattr(engine, "_ner", _Fickle("Ravi Shankar", "Contact"))
+    monkeypatch.setattr(engine, "_ner_tried", True)
+    pipeline.detect(b"Contact Ravi Shankar today. Ravi Shankar is away.\n", JobOptions(use_ner=True))
+    assert calls == [1]
