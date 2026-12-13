@@ -28,14 +28,15 @@ you download the result or when the job expires.
 | Text and CSV | Encoding, byte-order mark and line endings kept | Values still present |
 | Email (.eml) | Headers, every body part, attachments (recursively); routing headers dropped; attachments it cannot check are removed | Every part and attachment |
 | Images (JPEG, PNG, WebP, TIFF, HEIC) | Faces, number plates, QR codes and any text the recognisers below find (read with OCR); screenshot and ID copy modes; GPS, camera details, XMP and thumbnails removed | Text, faces, plates and QR codes still visible; GPS, serial numbers, EXIF thumbnails, XMP, hidden colour under transparent pixels |
-| Video (MP4, MOV, WebM, MKV) | Faces, number plates, QR codes and identifiers on screen, frame by frame; GPS location, camera tags, subtitles and data streams removed; audio copied unchanged or dropped | Faces, plates and identifiers still visible; GPS and other metadata; subtitle, telemetry and attachment streams |
+| Video (MP4, MOV, WebM, MKV) | Faces, number plates, QR codes and identifiers on screen, frame by frame; GPS location, camera tags, subtitles and data streams removed; identifiers spoken in the sound bleeped (or the sound dropped) | Faces, plates and identifiers still visible; GPS and other metadata; subtitle, telemetry and attachment streams |
+| Audio (WAV, MP3, FLAC, Ogg, M4A) | Identifiers spoken aloud (read out digit by digit, in groups, with "double", or spelled letter by letter) replaced with a tone; tags and cover art removed | Identifiers still heard; names, comments and location in tags; cover art |
 
 Indian identifiers are first class: Aadhaar (Verhoeff check), Aadhaar VID, PAN
 (holder type), GSTIN (mod-36 check), IFSC, UPI IDs, vehicle numbers, passport and
 voter ID, plus cards (Luhn), phone numbers, email addresses and one-time passwords.
 Masked Aadhaar (`XXXX XXXX 1234`) is supported.
 
-Not yet: spoken personal data in audio (and in videos' sound). That is the next phase.
+Every planned format is now covered. What remains is listed under Known limits.
 
 ### Scanned PDFs
 
@@ -97,8 +98,9 @@ redaction deletes the image pixels under them, whatever the image's encoding
 - **Same video back.** Every frame keeps its timestamp (variable frame rates and
   audio stay in sync), the resolution is unchanged, and rotation is applied to
   the pixels instead of a flag. The video is re-encoded (H.264, or VP9 for WebM)
-  at visually lossless quality; the audio is copied bit for bit, or dropped with
-  `--drop-audio`. Metadata (including GPS location), subtitles, camera telemetry
+  at visually lossless quality. The sound is checked for spoken identifiers (see
+  Audio): if none are heard it is copied bit for bit, otherwise it is re-encoded
+  with those moments bleeped; `--drop-audio` removes it. Metadata (including GPS location), subtitles, camera telemetry
   and cover art are never carried over.
 - **Verified by watching again.** The output is decoded and read every half
   second, at moments between the ones Detect read text on; anything still
@@ -106,6 +108,28 @@ redaction deletes the image pixels under them, whatever the image's encoding
 - About 3 s per second of 1080p30 video on 4 vCPUs (detect, redact and verify).
   Videos are processed as jobs, up to 10 minutes long by default
   (`UNLEAK_VIDEO_MAX_SECONDS`), never through `/v1/quick`.
+
+### Audio
+
+- **Recognised offline.** Speech is transcribed on the server with sherpa-onnx and
+  NVIDIA's Parakeet TDT 0.6B v2 (int8, CC BY 4.0), which writes numbers as digits
+  and times every one of them: about 12 times faster than real time on 2 cores.
+  `UNLEAK_SPEECH_MODEL=zipformer` picks a smaller, faster model that is weaker
+  on numbers. Nothing is sent anywhere.
+- **Numbers as people say them.** "Nine eight seven, double six", "A B C P E one
+  two three four F" and "oh" for zero become digits and letters before the same
+  recognisers that read documents look at them, and any other run of six or more
+  digits read out is treated as an identifier too (account, card and reference
+  numbers). A lone "one" ("one time password") stays a word.
+- **Bleeped, not cut.** Each match, padded by a fraction of a second, becomes a
+  1 kHz tone with short fades, so the recording keeps its length and nothing
+  else moves. WAV and FLAC stay lossless and every other sample is
+  bit-identical; MP3, AAC and Opus are re-encoded once at a similar bit rate.
+  Ogg Vorbis comes back as Ogg Opus (FFmpeg's Vorbis encoder is stereo-only).
+- **Verified by listening again.** The output is transcribed again; any
+  identifier still recognised, or any removed value still heard, fails the job.
+  Without the speech model a recording cannot be checked, so it fails rather
+  than pass unread.
 
 ### Trace: know who leaked a copy
 
@@ -180,6 +204,8 @@ unleak redact aadhaar.jpg --mode id_copy --stamp "HDFC Bank KYC"
 unleak models                            # fetch the face and plate models once
 unleak redact dashcam.mp4                # faces, plates, numbers on screen; GPS removed
 unleak redact call.mp4 --drop-audio      # and remove the sound
+unleak models --speech                   # the speech model, once (about 480 MB)
+unleak redact voicenote.m4a              # bleep numbers read out
 
 unleak models --shield                   # Shield's encoders (needs unleak[shield])
 unleak shield me.jpg                     # protect against AI editing -> me.shielded.jpg
@@ -279,6 +305,8 @@ client -> Caddy (TLS, size limits, no access logs)
 | PP-OCRv3 via RapidOCR | Text in images | Apache-2.0 |
 | sd-vae-ft-mse (Stability AI) | Shield: the SD 1.x/2.x encoder | MIT |
 | sdxl-vae-fp16-fix | Shield: the SDXL encoder (optional) | MIT |
+| Parakeet TDT 0.6B v2, int8 (sherpa-onnx export) | Speech recognition | CC BY 4.0 |
+| Zipformer, GigaSpeech (optional) | Speech recognition, faster | Apache-2.0 |
 
 Downloaded once by `unleak models` (`--shield` for the encoders), checked by
 SHA-256, and baked into the container image at build time, so nothing is
@@ -297,7 +325,8 @@ Lose it and existing marks can no longer be read; leak it and others can read
 and forge marks. To rotate, set a new one and move the old one to
 `UNLEAK_TRACE_PREVIOUS_SECRETS`.
 
-The image includes Shield (PyTorch CPU and both encoders, about 1.5 GB more).
+The image includes Shield (PyTorch CPU and both encoders, about 1.5 GB more) and
+the speech model (about 630 MB); `--build-arg SPEECH=0` leaves the model out.
 Build with `docker build --build-arg SHIELD=0 .` to leave it out; `/v1/shield`
 jobs then fail with "Shield is not installed on this server".
 
@@ -343,8 +372,11 @@ repository.
   C2PA validators show it as untrusted until it is issued by a CA on the C2PA
   trust list. The signature and hashes still verify.
 
-- Video: speech is not checked yet: the audio is kept as it is unless dropped,
-  and Verify says so. Text shown for less than about a second can be missed, and
+- Audio: tested with a synthetic voice (Piper), not real callers; accents, noise,
+  crosstalk and phone-line quality will lower recognition. Spoken email
+  addresses ("at the rate ... dot com") and names are not recognised yet.
+  English only.
+- Video: text shown for less than about a second can be missed, and
   is then covered only if Verify happens to see it. HDR and 10-bit video come
   back as 8-bit SDR. Only the first video stream is kept.
 - Images: number plates use a stopgap open model (open-image-models, YOLOv9 tiny).
