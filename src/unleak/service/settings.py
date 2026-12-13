@@ -32,6 +32,9 @@ class Settings:
     review_ttl_s: int = field(default_factory=lambda: int(_env("REVIEW_TTL_S", "1800")))
     requests_per_minute: int = field(default_factory=lambda: int(_env("RATE_PER_MINUTE", "30")))
     max_attempts: int = field(default_factory=lambda: int(_env("MAX_ATTEMPTS", "3")))
+    # How workers isolate each stage: "process" (a child with resource limits) or "nsjail"
+    # (also no network, a read-only system, only the job's own folder visible).
+    sandbox: str = field(default_factory=lambda: _env("SANDBOX", "process"))
     sandbox_memory_mb: int = field(default_factory=lambda: int(_env("SANDBOX_MEMORY_MB", "1536")))
     sandbox_cpu_s: int = field(default_factory=lambda: int(_env("SANDBOX_CPU_S", "120")))
     # Trace master secret (hex, 32+ bytes) and retired ones, comma-separated. Without

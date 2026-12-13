@@ -1,0 +1,134 @@
+"""The nsjail sandbox: a stage runs with no network, sees only its own job, cannot
+write the system, and is killed for system calls no parser needs.
+
+Needs the nsjail binary (UNLEAK_NSJAIL or on PATH) and a kernel that lets it make
+namespaces; skipped otherwise.
+"""
+
+import json
+import subprocess
+import sys
+import textwrap
+from pathlib import Path
+
+import fakeredis
+import pytest
+
+import corpus
+from unleak.core.contracts import JobOptions, TaskMessage
+from unleak.service import jail
+from unleak.service.jobs import JobService
+from unleak.service.queue import StreamQueue
+from unleak.service.scratch import Scratch
+from unleak.service.settings import Settings
+from unleak.service.store import JobStore
+from unleak.service.worker import process
+
+
+def _usable() -> bool:
+    nsjail = jail.binary()
+    if not nsjail:
+        return False
+    probe = subprocess.run([nsjail, "--mode", "o", "--quiet", "--chroot", "/", "--", "/bin/true"],  # noqa: S603
+                           capture_output=True, timeout=30, check=False)
+    return probe.returncode == 0
+
+
+pytestmark = pytest.mark.skipif(not _usable(), reason="nsjail not available here")
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    settings = Settings(database_url=f"sqlite:///{tmp_path}/jobs.db", scratch_root=str(tmp_path / "scratch"),
+                        token_key="k", rate_salt="s", sandbox="nsjail")
+    monkeypatch.setenv("UNLEAK_SCRATCH_ROOT", settings.scratch_root)
+    monkeypatch.setenv("UNLEAK_SCRATCH_SECRET", "ab" * 32)  # must not reach the jail
+    store = JobStore(settings.database_url, secret=bytes(range(32)))
+    scratch = Scratch(settings.scratch_root, keys=store.key)
+    return settings, store, scratch
+
+
+def test_a_stage_runs_in_the_jail(env):
+    settings, store, scratch = env
+    queue = StreamQueue(fakeredis.FakeRedis())
+    service = JobService(settings, store, scratch, queue)
+    job_id = service.submit(corpus.clean_pdf().data, JobOptions())
+    for _ in range(3):
+        for d in queue.consume("w", count=5, block_ms=10):
+            process(service, queue, d, isolate=True, settings=settings)
+    assert store.get(job_id).state == "ready", store.get(job_id).error
+    out = scratch.read(job_id, "output.bin")
+    assert out.startswith(b"%PDF") and corpus.PAN.encode() not in out
+
+
+def _probe(env, code: str) -> subprocess.CompletedProcess:
+    """Run ``code`` in the jail exactly as a stage would be run (same mounts, limits, filter)."""
+    settings, store, scratch = env
+    mine, other = store.create("pdf", "auto", 1), store.create("pdf", "auto", 1)
+    for j in (mine, other):
+        scratch.create(j.id)
+        scratch.write(j.id, "input.bin", b"secret")
+    task = TaskMessage(job_id=mine.id, stage="detect")
+    cmd = jail.command(task, settings, 1024, 30, 30, 1)
+    cmd = cmd[:cmd.index("--") + 1] + [sys.executable, "-c", textwrap.dedent(code)]
+    return subprocess.run(cmd, capture_output=True, timeout=60, check=False,  # noqa: S603
+                          env={"OTHER_JOB": other.id, "MY_JOB": mine.id, "ROOT": settings.scratch_root,
+                               "DB": settings.database_url.removeprefix("sqlite:///"),
+                               "PATH": "/usr/bin:/bin"})
+
+
+def test_no_network_only_its_own_job_and_a_read_only_system(env):
+    result = _probe(env, """
+        import json, os, socket
+        report = {}
+        try:
+            socket.create_connection(("1.1.1.1", 53), timeout=3); report["network"] = True
+        except OSError:
+            report["network"] = False
+        report["jobs_visible"] = sorted(os.listdir(os.environ.get("UNLEAK_SCRATCH_ROOT")))
+        try:
+            open("/etc/unleak-probe", "w"); report["system_writable"] = True
+        except OSError:
+            report["system_writable"] = False
+        report["secret_in_env"] = "UNLEAK_SCRATCH_SECRET" in os.environ
+        print(json.dumps(report))
+    """)
+    assert result.returncode == 0, result.stderr.decode()[-500:]
+    report = json.loads(result.stdout.decode().strip().splitlines()[-1])
+    assert report["network"] is False
+    assert len(report["jobs_visible"]) == 1  # its own folder; the other job is not there
+    assert report["system_writable"] is False
+    assert report["secret_in_env"] is False
+
+
+def test_the_job_database_is_hidden(env):
+    settings, _, _ = env
+    db = Path(settings.database_url.removeprefix("sqlite:///"))
+    assert db.exists()
+    result = _probe(env, f"""
+        import os
+        print("db visible" if os.path.exists({str(db)!r}) else "db hidden")
+    """)
+    # The test database sits next to the scratch folder under /tmp, which the jail replaces.
+    assert b"db hidden" in result.stdout, result.stderr.decode()[-300:]
+
+
+def test_forbidden_system_calls_kill_the_stage(env):
+    result = _probe(env, """
+        import ctypes
+        libc = ctypes.CDLL(None, use_errno=True)
+        libc.ptrace(0, 0, 0, 0)   # PTRACE_TRACEME: never needed by a parser
+        print("survived")
+    """)
+    assert b"survived" not in result.stdout
+    assert result.returncode != 0
+
+
+def test_wall_time_limit(env):
+    settings, store, scratch = env
+    job = store.create("pdf", "auto", 1)
+    scratch.create(job.id)
+    cmd = jail.command(TaskMessage(job_id=job.id, stage="detect"), settings, 1024, 30, 2, 1)
+    cmd = cmd[:cmd.index("--") + 1] + [sys.executable, "-c", "import time; time.sleep(30)"]
+    result = subprocess.run(cmd, capture_output=True, timeout=60, check=False)  # noqa: S603
+    assert result.returncode != 0

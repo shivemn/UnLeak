@@ -118,7 +118,13 @@ def process(service, queue: StreamQueue, d: Delivery, isolate: bool, settings) -
                 job = service.store.get(d.task.job_id)
                 service.scratch.remove(d.task.job_id, stages.RESULT)
                 key = service.store.key(d.task.job_id) if service.scratch.keys else None
-                run_isolated(d.task, key, *limits(d.task.stage, settings, job.kind if job else None))
+                lim = limits(d.task.stage, settings, job.kind if job else None)
+                if settings.sandbox == "nsjail":
+                    from unleak.service import jail
+
+                    jail.run(d.task, key, settings, *lim)
+                else:
+                    run_isolated(d.task, key, *lim)
                 service.commit(d.task, service.scratch.read_json(d.task.job_id, stages.RESULT))
         else:
             service.handle(d.task)
