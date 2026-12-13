@@ -94,10 +94,11 @@ def speech_findings(samples: np.ndarray, secrets: list[str], part: str = PART) -
                    location=Location(part=part, start=ms(s.start), end=ms(s.end)),
                    detail=f"{s.entity.value} still heard at {when(s.start)}", preview=mask(s.value))
            for s in found]
+    from unleak.core.pii import wordmatch
+
     heard = compact(text)
     for value in secrets:
-        c = compact(value)
-        if len(c) >= 4 and c in heard:
+        if wordmatch.still_there(value, text, heard, compact):
             out.append(Finding(type=FindingType.REMAINING_PII, severity=Severity.CRITICAL, location=Location(part=part),
                                detail="a removed value can still be heard", preview=mask(value),
                                recovered_length=len(value)))

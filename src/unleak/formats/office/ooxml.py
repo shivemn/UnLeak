@@ -261,11 +261,13 @@ def raw_text_of(pkg: Package) -> str:
 
 
 def secret_findings(pkg: Package, secrets: list[str]) -> list[Finding]:
-    hay = _normalise(raw_text_of(pkg))
+    from unleak.core.pii import wordmatch
+
+    text = raw_text_of(pkg)
+    hay = _normalise(text)
     found = []
     for value in secrets:
-        norm = _normalise(value)
-        if len(norm) >= 4 and norm in hay:
+        if wordmatch.still_there(value, text, hay, _normalise):
             found.append(Finding(
                 type=FindingType.REMAINING_PII, severity=Severity.CRITICAL,
                 location=Location(part="file"),

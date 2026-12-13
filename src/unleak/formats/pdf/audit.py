@@ -325,8 +325,9 @@ def _normalise(s: str) -> str:
 
 def _second_parser_hits(data: bytes, secrets: list[str]) -> list[str]:
     """Look for known redacted values with pdfium and raw content streams."""
-    wanted = {_normalise(s): s for s in secrets if len(_normalise(s)) >= 4}
-    if not wanted:
+    from unleak.core.pii import wordmatch
+
+    if not any(wordmatch.wordlike(s) or len(_normalise(s)) >= 4 for s in secrets):
         return []
     corpus: list[str] = []
     pdf = pdfium.PdfDocument(data)
@@ -345,8 +346,9 @@ def _second_parser_hits(data: bytes, secrets: list[str]) -> list[str]:
                     continue
             elif isinstance(obj, pikepdf.String):
                 corpus.append(str(obj))
-    haystack = _normalise(" ".join(corpus))
-    return [orig for norm, orig in wanted.items() if norm in haystack]
+    text = " ".join(corpus)
+    haystack = _normalise(text)
+    return list(dict.fromkeys(s for s in secrets if wordmatch.still_there(s, text, haystack, _normalise)))
 
 
 def _bio(data: bytes):

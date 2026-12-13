@@ -215,3 +215,36 @@ def test_no_second_pass_when_nothing_was_found_late(monkeypatch):
     monkeypatch.setattr(engine, "_ner_tried", True)
     pipeline.detect(b"Contact Ravi Shankar today. Ravi Shankar is away.\n", JobOptions(use_ner=True))
     assert calls == [1]
+
+
+def test_word_values_match_as_whole_words_in_any_case_and_spacing():
+    from unleak.core.pii import wordmatch
+
+    assert wordmatch.wordlike("Ravi Shankar") and wordmatch.wordlike("Joseph D'Souza") and wordmatch.wordlike("S. Rao")
+    assert not wordmatch.wordlike("ABCPE1234F") and not wordmatch.wordlike("a@b.com") and not wordmatch.wordlike("")
+    text = "RAVI  SHANKAR met Ravindra; ravi shankar left. Ravi\nShankar too."
+    assert len(wordmatch.find("Ravi Shankar", text)) == 3
+    assert not wordmatch.present("Ravi", "Ravindra and Shravika")
+    assert wordmatch.still_there("ABCPE1234F", "pan abcpe 1234f", "pan abcpe1234f".replace(" ", ""),
+                                 lambda s: s.replace(" ", "").lower())
+
+
+def test_a_flagged_phrase_goes_in_every_case_and_a_name_inside_a_longer_word_stays(monkeypatch):
+    class Flags:
+        name = "flags"
+
+        def find(self, text):
+            out = []
+            for value, entity in (("The committee", EntityType.ORGANISATION), ("Ravi", EntityType.PERSON)):
+                i = text.find(value)
+                if i >= 0:  # only the first occurrence, in exactly this case
+                    out.append(Match(entity, i, i + len(value), 0.6, "gliner"))
+            return out
+
+    monkeypatch.setattr(engine, "_ner", Flags())
+    monkeypatch.setattr(engine, "_ner_tried", True)
+    text = b"The committee met Ravi. Later the committee and THE COMMITTEE wrote to Ravindra and Ravi.\n"
+    result = pipeline.remove(text, JobOptions(use_ner=True))
+    out = result.output.decode()
+    assert "committee" not in out.lower() and " Ravi." not in out and "Ravi " not in out
+    assert "Ravindra" in out

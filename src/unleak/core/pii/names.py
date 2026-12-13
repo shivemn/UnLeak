@@ -101,12 +101,15 @@ def everywhere(text: str, values: dict[str, tuple[EntityType, float]]) -> list[M
     """Every occurrence, as a whole word, of values the model flagged somewhere. The model
     judges each place by its context and can flag a name in one sentence and not the
     same name in the next; once found, a name is removed wherever it appears."""
+    from unleak.core.pii import wordmatch
+
     out = []
     for value, (entity, confidence) in values.items():
-        if len(value.strip()) < 3:
-            continue
-        for m in re.finditer(rf"(?<!\w){re.escape(value)}(?!\w)", text):
-            out.append(Match(entity, m.start(), m.end(), confidence, "gliner"))
+        if wordmatch.wordlike(value):  # the same rule Verify uses; others are left to the model
+            out += [Match(entity, a, b, confidence, "gliner") for a, b in wordmatch.find(value, text)]
+        else:
+            out += [Match(entity, m.start(), m.end(), confidence, "gliner")
+                    for m in re.finditer(rf"(?<!\w){re.escape(value)}(?!\w)", text)]
     return out
 
 

@@ -16,6 +16,7 @@ from unleak.core.contracts import (
     VerifyReport,
     mask,
 )
+from unleak.core.pii import wordmatch
 from unleak.core.pii.engine import detect_text
 from unleak.formats.base import DetectResult, register
 
@@ -57,7 +58,7 @@ def text_findings(text: str, part: str, secrets: list[str]) -> list[Finding]:
     ]
     hay = _norm(text)
     for value in secrets:
-        if len(_norm(value)) >= 4 and _norm(value) in hay:
+        if wordmatch.still_there(value, text, hay, _norm):
             findings.append(Finding(type=FindingType.REMAINING_PII, severity=Severity.CRITICAL,
                                     location=Location(part=part),
                                     detail="a redacted value is still present",
