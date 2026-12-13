@@ -84,9 +84,9 @@ def serve(isolate: bool = True) -> None:
 
 def limits(stage: str, settings, kind: str | None = None) -> tuple[int, int, float, int]:
     """(memory MB, CPU seconds, wall seconds, threads) for one stage of a job of ``kind``."""
-    from unleak.core.contracts import VIDEO_KINDS
+    from unleak.core.contracts import AUDIO_KINDS, VIDEO_KINDS
 
-    if kind in VIDEO_KINDS and stage != "shield":
+    if kind in VIDEO_KINDS | AUDIO_KINDS and stage != "shield":
         return (settings.video_memory_mb, settings.video_cpu_s, settings.video_cpu_s * 1.5,
                 settings.video_threads)
     if stage == "shield":

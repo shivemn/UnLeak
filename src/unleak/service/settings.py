@@ -44,8 +44,9 @@ class Settings:
     shield_threads: int = field(default_factory=lambda: int(_env("SHIELD_THREADS", "2")))
     shield_memory_mb: int = field(default_factory=lambda: int(_env("SHIELD_MEMORY_MB", "6144")))
     shield_cpu_s: int = field(default_factory=lambda: int(_env("SHIELD_CPU_S", "1200")))
-    # Video jobs read every frame: about 3 s per second of 1080p30 on 4 vCPUs, all stages together.
-    # The defaults fit the 10-minute cap (UNLEAK_VIDEO_MAX_SECONDS).
-    video_memory_mb: int = field(default_factory=lambda: int(_env("VIDEO_MEMORY_MB", "3072")))
+    # Video and audio jobs. Video reads every frame: about 3 s per second of 1080p30 on
+    # 4 vCPUs, all stages together; the defaults fit the 10-minute cap
+    # (UNLEAK_VIDEO_MAX_SECONDS). The speech model needs about 1.5 GB of memory.
+    video_memory_mb: int = field(default_factory=lambda: int(_env("VIDEO_MEMORY_MB", "4096")))
     video_cpu_s: int = field(default_factory=lambda: int(_env("VIDEO_CPU_S", "3600")))
     video_threads: int = field(default_factory=lambda: int(_env("VIDEO_THREADS", "2")))

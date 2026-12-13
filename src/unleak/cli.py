@@ -126,8 +126,9 @@ def redact(
 
 
 @app.command()
-def models(shield: bool = typer.Option(False, "--shield", help="Also fetch Shield's encoders (about 670 MB).")):
-    """Download and verify the image models (faces, number plates; Shield's encoders)."""
+def models(shield: bool = typer.Option(False, "--shield", help="Also fetch Shield's encoders (about 670 MB)."),
+           speech: bool = typer.Option(False, "--speech", help="Also fetch the speech model (UNLEAK_SPEECH_MODEL).")):
+    """Download and verify the models (faces and plates; Shield's encoders; speech)."""
     from unleak.formats.image.models import MODELS, ModelUnavailable, fetch_all
 
     for key, path in fetch_all().items():
@@ -141,6 +142,16 @@ def models(shield: bool = typer.Option(False, "--shield", help="Also fetch Shiel
             _fail(str(exc))
         for key, path in fetched.items():
             typer.echo(f"  shield-{key:<8} {SURROGATES[key].licence:<40} {path}")
+    if speech:
+        from unleak.formats.audio.speech import MODELS as SPEECH
+        from unleak.formats.audio.speech import model_name, model_path
+
+        name = model_name()
+        try:
+            path = model_path(name)
+        except ModelUnavailable as exc:
+            _fail(str(exc))
+        typer.echo(f"  speech-{name:<8} {SPEECH[name].archive.licence:<40} {path}")
 
 
 @app.command("shield")

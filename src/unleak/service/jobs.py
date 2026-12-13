@@ -41,11 +41,12 @@ def kind_is_image(data: bytes) -> bool:
         return False
 
 
-def kind_is_video(data: bytes) -> bool:
-    from unleak.core.contracts import VIDEO_KINDS
+def kind_is_media(data: bytes) -> bool:
+    """Audio or video: slow enough to need a job and the worker's media limits."""
+    from unleak.core.contracts import AUDIO_KINDS, VIDEO_KINDS
 
     try:
-        return sniff(data).value in VIDEO_KINDS
+        return sniff(data).value in VIDEO_KINDS | AUDIO_KINDS
     except Exception:  # noqa: BLE001
         return False
 

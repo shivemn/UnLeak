@@ -22,6 +22,12 @@ jobs:
       # CPU-only PyTorch for Shield (the default wheel pulls in CUDA libraries).
       - run: pip install torch --index-url https://download.pytorch.org/whl/cpu
       - run: pip install -e ".[server,dev,shield]"
+      # The speech model (about 480 MB) and the image models, fetched once and cached.
+      - uses: actions/cache@v5
+        with:
+          path: ~/.cache/unleak/models
+          key: models-${{ runner.arch }}-${{ hashFiles('src/unleak/formats/audio/speech.py', 'src/unleak/formats/image/models.py') }}
+      - run: unleak models --speech
       - run: ruff check src tests scripts
       - run: pytest -q
 

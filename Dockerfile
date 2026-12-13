@@ -1,6 +1,9 @@
 # One image for the API and the workers. ARM64 (Oracle A1) and x86-64 both work.
 # SHIELD=0 leaves out Shield (PyTorch, diffusers and its encoders: about 1.5 GB).
+# SPEECH=0 leaves out the speech model (about 630 MB): audio files then fail as
+# unchecked, and videos keep their sound as it is.
 ARG SHIELD=1
+ARG SPEECH=1
 
 FROM python:3.12-slim AS build
 ARG SHIELD
@@ -16,6 +19,7 @@ RUN extras=server; [ "$SHIELD" = 1 ] && extras=server,shield; \
 
 FROM python:3.12-slim
 ARG SHIELD
+ARG SPEECH
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 \
     OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 \
     UNLEAK_SCRATCH_ROOT=/scratch UNLEAK_MODEL_DIR=/models HF_HOME=/tmp/hf HF_HUB_OFFLINE=1 \
@@ -24,6 +28,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 \
  && rm -rf /var/lib/apt/lists/*
 RUN --mount=type=bind,from=build,source=/wheels,target=/wheels \
     extras=server; models=""; [ "$SHIELD" = 1 ] && extras=server,shield && models=--shield; \
+    [ "$SPEECH" = 1 ] && models="$models --speech"; \
     pip install --no-cache-dir --no-index --find-links=/wheels "unleak[$extras]" \
  && unleak models $models && chmod -R a+rX /models \
  && useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin unleak \

@@ -35,7 +35,7 @@ server = [
   "sqlalchemy>=2.0",
   "psycopg[binary]>=3.2",
   "redis>=5.0",
-  "unleak[image,trace,video]",
+  "unleak[image,trace,video,speech]",
 ]
 # Photos, screenshots and ID copies. jpeglib (block-level JPEG editing) has no
 # Linux ARM64 wheel and its source package does not build, so it is left out
@@ -56,6 +56,12 @@ image = [
 video = [
   "unleak[image]",
   "av>=14",
+]
+# Speech: identifiers spoken in audio files and videos' sound (sherpa-onnx; models
+# fetched by `unleak models --speech`).
+speech = [
+  "unleak[video]",
+  "sherpa-onnx>=1.12",
 ]
 # Trace: keyed mark, receipts, evidence reports.
 trace = [

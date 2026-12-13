@@ -30,7 +30,7 @@ from unleak import pipeline
 from unleak.core.contracts import IMAGE_KINDS, FileKind, ImageMode, JobMode, JobOptions
 from unleak.core.sniff import UnsupportedFile, sniff
 from unleak.service.app_state import build_service
-from unleak.service.jobs import JobError, JobService, kind_is_image, kind_is_video
+from unleak.service.jobs import JobError, JobService, kind_is_image, kind_is_media
 from unleak.service.security import BadToken, RateLimiter, check_token, ip_key, sign_token
 from unleak.service.settings import Settings
 from unleak.service.store import State
@@ -54,11 +54,17 @@ MEDIA = {
     FileKind.MOV: "video/quicktime",
     FileKind.WEBM: "video/webm",
     FileKind.MKV: "video/x-matroska",
+    FileKind.WAV: "audio/wav",
+    FileKind.MP3: "audio/mpeg",
+    FileKind.FLAC: "audio/flac",
+    FileKind.OGG: "audio/ogg",
+    FileKind.M4A: "audio/mp4",
 }
 EXT = {FileKind.PDF: "pdf", FileKind.DOCX: "docx", FileKind.XLSX: "xlsx", FileKind.PPTX: "pptx",
        FileKind.TEXT: "txt", FileKind.CSV: "csv", FileKind.EML: "eml", FileKind.JPEG: "jpg",
        FileKind.PNG: "png", FileKind.WEBP: "webp", FileKind.TIFF: "tif", FileKind.HEIC: "heic",
-       FileKind.MP4: "mp4", FileKind.MOV: "mov", FileKind.WEBM: "webm", FileKind.MKV: "mkv"}
+       FileKind.MP4: "mp4", FileKind.MOV: "mov", FileKind.WEBM: "webm", FileKind.MKV: "mkv",
+       FileKind.WAV: "wav", FileKind.MP3: "mp3", FileKind.FLAC: "flac", FileKind.OGG: "ogg", FileKind.M4A: "m4a"}
 
 
 def _b64(raw: bytes) -> str:
@@ -139,8 +145,8 @@ def create_app(settings: Settings | None = None, service: JobService | None = No
                     trace_purpose: str | None = Form(None)):
         options = _options(JobMode.AUTO, image_mode, blur_faces, partial_aadhaar, stamp, trace_to, trace_purpose)
         data = await _read(file)
-        if kind_is_video(data):
-            raise HTTPException(422, "videos take minutes: submit them with POST /v1/jobs")
+        if kind_is_media(data):
+            raise HTTPException(422, "audio and video take a while: submit them with POST /v1/jobs")
         t0 = time.perf_counter()
         try:
             if options.trace_to:
