@@ -40,9 +40,10 @@ jobs:
           make -C "$RUNNER_TEMP/nsjail" -j"$(nproc)" > /dev/null
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           echo "UNLEAK_NSJAIL=$RUNNER_TEMP/nsjail/nsjail" >> "$GITHUB_ENV"
-      # Parallel workers; each loads the models it needs once. On the ARM runners four workers
-      # fight over the cores (each model also runs several threads), so two run there.
-      - run: pytest -q -n ${{ matrix.os == 'ubuntu-24.04-arm' && '2' || 'auto' }}
+      # Parallel workers, given whole test files: the tests that use a model then mostly share
+      # one worker, so the speech, names and image models are not loaded four times over
+      # (that ran the 16 GB runners short of memory and made times swing widely).
+      - run: pytest -q -n auto --dist loadfile
 
   # Speed and memory per file type on two cores, roughly a 2-OCPU Oracle A1: see the run's summary.
   # Its own job, so it runs beside the tests and image builds instead of after them.
