@@ -27,13 +27,16 @@ def build_keyring(settings: Settings):
     return load_keyring(settings.trace_secret or secrets.token_hex(32), settings.trace_previous)
 
 
+def build_scratch(settings: Settings) -> Scratch:
+    return Scratch(settings.scratch_root, FscryptHook() if settings.use_fscrypt else None)
+
+
 def build_service(settings: Settings | None = None, inline: bool | None = None) -> JobService:
     settings = settings or Settings()
-    hook = FscryptHook() if settings.use_fscrypt else None
     queue = None
     if not (inline if inline is not None else settings.execution == "inline"):
         from unleak.service.queue import StreamQueue
 
         queue = StreamQueue(build_redis(settings), max_deliveries=settings.max_attempts)
-    return JobService(settings, JobStore(settings.database_url), Scratch(settings.scratch_root, hook),
-                      queue, build_keyring(settings))
+    return JobService(settings, JobStore(settings.database_url), build_scratch(settings), queue,
+                      build_keyring(settings))

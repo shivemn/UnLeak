@@ -16,6 +16,7 @@ import socket
 import time
 
 from unleak.core.contracts import TaskMessage
+from unleak.service import stages
 from unleak.service.queue import Delivery, StreamQueue
 
 log = logging.getLogger("unleak.worker")
@@ -34,12 +35,15 @@ def _limit(memory_mb: int, cpu_s: int, threads: int = 1) -> None:
 
 
 def _child(task_json: str, memory_mb: int, cpu_s: int, threads: int = 1) -> None:
+    """Runs one stage's work only: no job store, no queue (see ``stages``)."""
     _limit(memory_mb, cpu_s, threads)
-    from unleak.service.app_state import build_redis, build_service
+    from unleak.service import stages
+    from unleak.service.app_state import build_keyring, build_scratch
+    from unleak.service.settings import Settings
 
-    service = build_service(inline=True)
-    service.handoff = StreamQueue(build_redis(service.settings), max_deliveries=service.settings.max_attempts)
-    service.handle(TaskMessage.model_validate_json(task_json))
+    settings = Settings()
+    task = TaskMessage.model_validate_json(task_json)
+    stages.run(task.stage, stages.Work(build_scratch(settings), task.job_id, settings, build_keyring(settings)))
 
 
 def run_isolated(task: TaskMessage, memory_mb: int, cpu_s: int, wall_s: float, threads: int = 1) -> None:
@@ -61,7 +65,7 @@ def serve(isolate: bool = True) -> None:
     service = build_service(inline=True)
     settings = service.settings
     queue = StreamQueue(build_redis(settings), max_deliveries=settings.max_attempts)
-    service.handoff = queue  # used when stages run in this process (--no-isolation)
+    service.queue = queue  # the next stage always goes back to the queue, into its own child
     consumer = f"{socket.gethostname()}-{os.getpid()}"
     stopping = False
 
@@ -99,8 +103,11 @@ def limits(stage: str, settings, kind: str | None = None) -> tuple[int, int, flo
 def process(service, queue: StreamQueue, d: Delivery, isolate: bool, settings) -> None:
     try:
         if isolate:
-            job = service.store.get(d.task.job_id)
-            run_isolated(d.task, *limits(d.task.stage, settings, job.kind if job else None))
+            if service.ready_for(d.task):
+                job = service.store.get(d.task.job_id)
+                service.scratch.remove(d.task.job_id, stages.RESULT)
+                run_isolated(d.task, *limits(d.task.stage, settings, job.kind if job else None))
+                service.commit(d.task, service.scratch.read_json(d.task.job_id, stages.RESULT))
         else:
             service.handle(d.task)
         queue.ack(d)

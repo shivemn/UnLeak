@@ -5,6 +5,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import corpus
+from unleak.core.contracts import JobOptions
 from unleak.service.api import create_app
 from unleak.service.jobs import JobService
 from unleak.service.queue import StreamQueue
@@ -144,3 +145,34 @@ def test_expired_job_is_destroyed(settings):
     assert c.app.state.service.reap() >= 1
     assert c.get(f"/v1/jobs/{job['id']}").status_code == 404
     assert not any(Path(s.scratch_root).iterdir())
+
+
+def test_isolated_stage_runs_in_a_child_without_the_job_store(settings, monkeypatch):
+    """The sandboxed path: the child only sees the job folder; the parent commits."""
+    monkeypatch.setenv("UNLEAK_SCRATCH_ROOT", settings.scratch_root)
+    monkeypatch.setenv("UNLEAK_DATABASE_URL", "sqlite:////nonexistent/never-opened.db")  # the child must not need it
+    r = fakeredis.FakeRedis()
+    queue = StreamQueue(r)
+    service = JobService(settings, JobStore(settings.database_url), Scratch(settings.scratch_root), queue)
+    job_id = service.submit(corpus.clean_pdf().data, JobOptions())
+    for _ in range(3):
+        for d in queue.consume("w", count=5, block_ms=10):
+            process(service, queue, d, isolate=True, settings=settings)
+    job = service.store.get(job_id)
+    assert job.state == "ready" and queue.depth() == 0
+    assert not service.scratch.has(job_id, "input.bin")  # dropped by the apply stage
+
+
+def test_review_keeps_are_applied_by_the_worker_not_the_api(client):
+    sample = corpus.clean_pdf()
+    job = client.post("/v1/jobs", files=_files(sample), data={"mode": "review"}).json()
+    dets = client.get(f"/v1/jobs/{job['id']}/detections").json()["detections"]
+    keep = [d["index"] for d in dets if d["entity"] == "email"]
+    assert keep
+    st = client.post(f"/v1/jobs/{job['id']}/approve", json={"keep": keep}).json()
+    assert st["state"] == "ready"
+    out = client.get(st["download"]).content
+    import pymupdf
+
+    text = pymupdf.open(stream=out, filetype="pdf")[0].get_text()
+    assert corpus.EMAIL in text and corpus.PAN not in text

@@ -371,14 +371,13 @@ def test_worker_runs_shield_as_its_own_task(settings):
     queue = StreamQueue(fakeredis.FakeRedis())
     api_side = JobService(settings, JobStore(settings.database_url), Scratch(settings.scratch_root), queue)
     job_id = api_side.submit(C.jpeg_photo().data, JobOptions(shield=True))
-    worker = JobService(settings, api_side.store, api_side.scratch, None)  # as in a worker child
-    worker.handoff = queue
+    worker = JobService(settings, api_side.store, api_side.scratch, queue)  # as a worker sets itself up
     stages = []
-    for _ in range(3):
+    for _ in range(4):
         for d in queue.consume("w", count=5, block_ms=10):
             stages.append(d.task.stage)
             process(worker, queue, d, isolate=False, settings=settings)
-    assert stages == ["detect", "shield"]  # apply ran in the detect child; shield was queued
+    assert stages == ["detect", "apply", "shield"]  # each stage queued, so each gets its own child and limits
     assert api_side.store.get(job_id).state == "ready" and queue.depth() == 0
 
 

@@ -74,6 +74,9 @@ class Scratch:
     def read(self, job_id: str, name: str) -> bytes:
         return (self._dir(job_id) / name).read_bytes()
 
+    def remove(self, job_id: str, name: str) -> None:
+        (self._dir(job_id) / name).unlink(missing_ok=True)
+
     def has(self, job_id: str, name: str) -> bool:
         return (self._dir(job_id) / name).exists()
 
