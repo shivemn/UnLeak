@@ -81,6 +81,8 @@ class PdfAdapter:
         if scanned:
             notes.append(f"{scanned} scanned page(s) read with OCR" if not unread else
                          f"{unread} scanned page(s) not read: OCR needs unleak[image]")
+        if (scanned > unread or pictured) and (note := scan.signature_note()):
+            notes.append(note)
         return DetectResult(detections, secrets, notes=notes)
 
     @staticmethod

@@ -31,7 +31,7 @@ from unleak.core.contracts import TaskMessage
 _ENV = ("UNLEAK_SCRATCH_ROOT", "UNLEAK_MODEL_DIR", "UNLEAK_OFFLINE", "UNLEAK_TRACE_SECRET",
         "UNLEAK_TRACE_PREVIOUS_SECRETS", "UNLEAK_SHIELD_STEPS", "UNLEAK_SHIELD_WORK_SIZE", "UNLEAK_SHIELD_THREADS",
         "UNLEAK_SHIELD_DEVICE", "UNLEAK_SPEECH_MODEL", "UNLEAK_SPEECH_THREADS", "UNLEAK_VIDEO_MAX_SECONDS",
-        "UNLEAK_AUDIO_MAX_SECONDS", "HF_HOME", "HF_HUB_OFFLINE", "PATH", "LANG", "PYTHONPATH")
+        "UNLEAK_AUDIO_MAX_SECONDS", "UNLEAK_SIGNATURE_MODEL", "HF_HOME", "HF_HUB_OFFLINE", "PATH", "LANG", "PYTHONPATH")
 # No /proc of its own: Docker masks parts of the container's /proc, so the kernel refuses to
 # mount a new one; and the container's, seen through the chroot, would show the worker's and
 # other jobs' processes. An empty /proc instead, with only the CPU description ONNX Runtime reads.

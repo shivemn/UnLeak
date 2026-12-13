@@ -145,7 +145,7 @@ def compact(text: str) -> str:
 
 def read(page: pymupdf.Page, entities=None, partial_aadhaar: bool = False, visual: bool = True,
          within: list[Box] | None = None) -> ScanRead:
-    """OCR the page and find identifiers, faces and QR codes on it. With ``within``,
+    """OCR the page and find identifiers, faces, QR codes and signatures on it. With ``within``,
     only what lies inside those areas (the pictures on a typed page) counts: the
     typed text is handled by the text layer."""
     if within is not None and page.rotation == 0:
@@ -163,14 +163,23 @@ def read(page: pymupdf.Page, entities=None, partial_aadhaar: bool = False, visua
     return ScanRead(hits, compact(" ".join(texts)))
 
 
+def signature_note() -> str | None:
+    """Why signatures were not looked for, if they were not (call only when OCR is available)."""
+    from unleak.formats.image import signature
+
+    return None if signature.available() else signature.NOT_CHECKED
+
+
 def _detect(img: np.ndarray, entities, partial_aadhaar: bool, visual: bool):
     from unleak.formats.image import detect as D  # noqa: N812
+    from unleak.formats.image import signature
 
     jobs = {"rows": lambda: D.ocr_rows(img)}
     if visual:
         jobs["qr"] = lambda: D.qr_codes(img)
         jobs["faces"] = lambda: D.faces(img)
+        jobs["signatures"] = lambda: signature.signatures(img)
     res = D.run_all(**jobs)
     found = D.text_pii(res["rows"], entities, partial_aadhaar, img)
-    found += res.get("qr", []) + res.get("faces", [])
+    found += res.get("qr", []) + res.get("faces", []) + (res.get("signatures") or [])
     return [f for f in found if entities is None or f.entity in entities], res["rows"]

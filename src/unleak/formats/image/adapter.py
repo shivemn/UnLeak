@@ -38,7 +38,7 @@ from unleak.core.contracts import (
 from unleak.core.sniff import sniff
 from unleak.formats.base import DetectResult, register
 from unleak.formats.image import detect as D  # noqa: N812
-from unleak.formats.image import jpeg, paint
+from unleak.formats.image import jpeg, paint, signature
 from unleak.formats.image.raster import (
     Raster,
     decode,
@@ -88,7 +88,7 @@ class ImageAdapter:
         mode = options.image_mode
         want_plates = mode in (ImageMode.AUTO, ImageMode.PHOTO)
         res = D.run_all(rows=lambda: D.ocr_rows(img), qr=lambda: D.qr_codes(img),
-                        faces=lambda: D.faces(img),
+                        faces=lambda: D.faces(img), signatures=lambda: signature.signatures(img),
                         plates=(lambda: D.plates(img)) if want_plates else (lambda: []))
         rows = res["rows"]
         if mode is ImageMode.AUTO:
@@ -100,7 +100,7 @@ class ImageAdapter:
         partial = options.partial_aadhaar or mode is ImageMode.ID_COPY
 
         found: list[D.Found] = D.text_pii(rows, options.entities, partial, img)
-        found += res["qr"]
+        found += res["qr"] + (res["signatures"] or [])
         face_hits = res["faces"]
         kept: list[str] = []
         extra: list[Edit] = []
@@ -142,8 +142,10 @@ class ImageAdapter:
                                         confidence=min(f.confidence, 0.99), detector=f.detector,
                                         preview=f.preview))
             secrets.append(f.secret or "")
-        return DetectResult(detections, secrets, extra_edits=extra, kept=kept,
-                            notes=[f"image mode: {mode.value}"])
+        notes = [f"image mode: {mode.value}"]
+        if res["signatures"] is None:
+            notes.append(signature.NOT_CHECKED)
+        return DetectResult(detections, secrets, extra_edits=extra, kept=kept, notes=notes)
 
     # ---- apply ------------------------------------------------------------------
 
@@ -197,7 +199,8 @@ class ImageAdapter:
             return Location(part=PART, box=display_to_stored(box, r.orientation, sw, sh))
 
         res = D.run_all(rows=lambda: D.ocr_rows(img), faces=lambda: D.faces(img, min_score=0.75),
-                        qr=lambda: D.qr_codes(img), plates=lambda: D.plates(img))
+                        qr=lambda: D.qr_codes(img), plates=lambda: D.plates(img),
+                        signatures=lambda: signature.signatures(img, min_score=0.5))
         rows = res["rows"]
         text = _norm(" ".join(row.text for row in rows))
         for value in secrets:
@@ -210,7 +213,7 @@ class ImageAdapter:
         for f in D.text_pii(rows):
             findings.append(Finding(type=FindingType.REMAINING_PII, severity=Severity.MEDIUM,
                                     location=loc(f.box), detail=f"visible {f.entity.value}", preview=f.preview))
-        for f in res["faces"] + res["qr"]:
+        for f in res["faces"] + res["qr"] + (res["signatures"] or []):
             findings.append(Finding(type=FindingType.REMAINING_PII, severity=Severity.MEDIUM,
                                     location=loc(f.box), detail=f"visible {f.entity.value}", preview=f.preview))
         for f in res["plates"]:

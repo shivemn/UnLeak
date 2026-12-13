@@ -21,13 +21,13 @@ you download the result or when the job expires.
 | Format | Find and remove | Check someone else's redaction |
 | --- | --- | --- |
 | PDF (text) | Page text, comments, form values, and pictures on the page (a pasted ID card is read like a photo); metadata, XMP, attachments, JavaScript and old revisions removed | Text or images under boxes, unapplied redactions, hidden text, old revisions, layers switched off, extras; `--fix` repairs them |
-| PDF (scanned) | Identifiers, faces and QR codes read off the page image with OCR; the pixels themselves are blanked, and any OCR text layer with them | Personal data visible on the scan; an OCR text layer holding words the picture no longer shows; `--fix` removes that text and keeps the picture |
+| PDF (scanned) | Identifiers, faces, QR codes and signatures read off the page image with OCR; the pixels themselves are blanked, and any OCR text layer with them | Personal data visible on the scan; an OCR text layer holding words the picture no longer shows; `--fix` removes that text and keeps the picture |
 | Word (.docx) | Body, headers, footers, footnotes, comments, values split across runs, and every picture (redacted like a photo, EXIF removed); tracked deletions and author names removed | Values still present anywhere in the package, in a picture, or in a picture's EXIF (GPS); tracked deletions, author names, properties, thumbnail |
 | Excel (.xlsx) | Shared and inline strings, numbers stored as numbers, hidden sheets, comments, pictures | Same as Word |
 | PowerPoint (.pptx) | Slides, speaker notes, comments, pictures | Same as Word |
 | Text and CSV | Encoding, byte-order mark and line endings kept | Values still present |
 | Email (.eml) | Headers, every body part, attachments (recursively); routing headers dropped; attachments it cannot check are removed | Every part and attachment |
-| Images (JPEG, PNG, WebP, TIFF, HEIC) | Faces, number plates, QR codes and any text the recognisers below find (read with OCR); screenshot and ID copy modes; GPS, camera details, XMP and thumbnails removed | Text, faces, plates and QR codes still visible; GPS, serial numbers, EXIF thumbnails, XMP, hidden colour under transparent pixels |
+| Images (JPEG, PNG, WebP, TIFF, HEIC) | Faces, number plates, QR codes, signatures and any text the recognisers below find (read with OCR); screenshot and ID copy modes; GPS, camera details, XMP and thumbnails removed | Text, faces, plates and QR codes still visible; GPS, serial numbers, EXIF thumbnails, XMP, hidden colour under transparent pixels |
 | Video (MP4, MOV, WebM, MKV) | Faces, number plates, QR codes and identifiers on screen, frame by frame; GPS location, camera tags, subtitles and data streams removed; identifiers spoken in the sound bleeped (or the sound dropped) | Faces, plates and identifiers still visible; GPS and other metadata; subtitle, telemetry and attachment streams |
 | Audio (WAV, MP3, FLAC, Ogg, M4A) | Identifiers spoken aloud (read out digit by digit, in groups, with "double", or spelled letter by letter) replaced with a tone; tags and cover art removed | Identifiers still heard; names, comments and location in tags; cover art |
 
@@ -41,8 +41,8 @@ Every planned format is now covered. What remains is listed under Known limits.
 ### Scanned PDFs
 
 A page counts as scanned when pictures cover at least half of it. Each such page
-is rendered (at 2000 px on its long side) and read with the same OCR, face and
-QR detectors used for photos, so a PAN on a photocopy is validated like a PAN in
+is rendered (at 2000 px on its long side) and read with the same OCR, face, QR
+and signature detectors used for photos, so a PAN on a photocopy is validated like a PAN in
 a typed document. Boxes are mapped back through the page's rotation, and the
 redaction deletes the image pixels under them, whatever the image's encoding
 (JPEG, JPEG 2000, CCITT fax or 1-bit), together with any text layer there.
@@ -83,6 +83,9 @@ redaction deletes the image pixels under them, whatever the image's encoding
   this: an ID found by chance is redacted completely, face included.
 - **Detect small, edit big.** Detectors see a copy at most 1280 px on its long side
   and run in parallel; the edit happens at full resolution.
+- **Signatures** on cheques, forms, letters and ID cards are found by Unleak's own
+  small detector, trained only on synthetic pages ([docs/signatures.md](docs/signatures.md)).
+  Until its model is published, results say that signatures were not checked.
 
 ### Video
 
@@ -316,6 +319,7 @@ client -> Caddy (TLS, size limits, no access logs)
 | sdxl-vae-fp16-fix | Shield: the SDXL encoder (optional) | MIT |
 | Parakeet TDT 0.6B v2, int8 (sherpa-onnx export) | Speech recognition | CC BY 4.0 |
 | Zipformer, GigaSpeech (optional) | Speech recognition, faster | Apache-2.0 |
+| Unleak signature detector (YOLO11n, synthetic data) | Signatures (not published yet) | AGPL-3.0 |
 
 Downloaded once by `unleak models` (`--shield` for the encoders), checked by
 SHA-256, and baked into the container image at build time, so nothing is
@@ -404,10 +408,12 @@ repository.
 - Video: text shown for less than about a second can be missed, and
   is then covered only if Verify happens to see it. HDR and 10-bit video come
   back as 8-bit SDR. Only the first video stream is kept.
-- Images: number plates use a stopgap open model (open-image-models, YOLOv9 tiny).
-  The fine-tuned RF-DETR detector for plates, ID cards, screens, avatars and
-  signatures is not trained yet, so screenshot avatars are found with circle
-  detection and signatures are not detected.
+- Images: number plates use a stopgap open model (open-image-models, YOLOv9 tiny),
+  and screenshot avatars are found with circle detection.
+- Signatures: the detector is trained in `notebooks/signature_train_kaggle.ipynb`
+  but not yet published, so signatures are not detected out of the box (results
+  say so). It learns only from synthetic pages; its scores on real signatures are
+  not measured yet.
 - Images: text much smaller than about 1/100 of the image's long side can be
   missed by OCR at 1280 px. Review mode shows what was found before anything is
   applied.
@@ -420,7 +426,7 @@ repository.
   multi-page TIFFs are refused.
 
 - Scanned PDFs: OCR reads print down to about 7 pt at 200 dpi; handwriting,
-  faint photocopies and stamps can be missed, and signatures are not detected.
+  faint photocopies and stamps can be missed (signatures: see above).
   Review mode shows what was found first. A long scan can outrun a job stage's
   CPU limit (120 s, roughly 50 pages); raise `UNLEAK_SANDBOX_CPU_S` for more.
 - Scanned PDFs: JBIG2-compressed images are redacted by MuPDF like any other, but

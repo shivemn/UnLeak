@@ -74,6 +74,10 @@ def detect(pkg, options: JobOptions, detections: list[Detection], secrets: list[
                   for e in found.extra_edits]
     if readable:
         notes.append(f"{len(readable)} picture(s) scanned")
+        from unleak.formats.image import signature
+
+        if not signature.available():
+            notes.append(signature.NOT_CHECKED)
     if other:
         notes.append(f"{len(other)} picture(s) in formats Unleak cannot read (EMF, WMF, GIF or SVG)")
 
