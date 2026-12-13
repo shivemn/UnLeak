@@ -13,6 +13,7 @@ from unleak.core.contracts import (
     VerifyReport,
 )
 from unleak.formats.base import DetectResult, register
+from unleak.formats.office import media
 from unleak.formats.office import ooxml as ox
 
 _AP, _AT = f"{{{ox.A}}}p", f"{{{ox.A}}}t"
@@ -40,7 +41,9 @@ class PptxAdapter:
         for name, root in ox.iter_xml(pkg, _parts(pkg)):
             unit, text = _units(name)
             ox.detect_units(name, root, unit, text, options, detections, secrets)
-        return DetectResult(detections, secrets)
+        extra, notes = [], []
+        media.detect(pkg, options, detections, secrets, extra, notes)
+        return DetectResult(detections, secrets, extra_edits=extra, notes=notes)
 
     def apply(self, data: bytes, plan: Plan) -> bytes:
         pkg = ox.Package.read(data)
@@ -56,6 +59,7 @@ class PptxAdapter:
                 ox.anonymise_authors(root, ("name", "initials"))
                 pkg.parts["ppt/commentAuthors.xml"] = ox.serialise(root)
             ox.scrub_properties(pkg)
+        media.apply(pkg, plan)
         return pkg.write()
 
     def verify(self, data: bytes, secrets: list[str]) -> VerifyReport:
@@ -71,6 +75,7 @@ class PptxAdapter:
                                         location=Location(part="ppt/commentAuthors.xml"),
                                         detail="comment author names present"))
         findings += ox.property_findings(pkg)
+        findings += media.findings(pkg, secrets)
         findings += ox.secret_findings(pkg, secrets)
         return ox.make_report(self.kind, findings)
 

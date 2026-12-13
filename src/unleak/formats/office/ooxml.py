@@ -288,11 +288,6 @@ def property_findings(pkg: Package) -> list[Finding]:
         findings.append(Finding(type=FindingType.METADATA, severity=Severity.MEDIUM,
                                 location=Location(part="docProps"),
                                 detail="a preview thumbnail of the first page is embedded"))
-    media = [n for n in pkg.parts if "/media/" in n]
-    if media:
-        findings.append(Finding(type=FindingType.ATTACHMENT, severity=Severity.INFO,
-                                location=Location(part="media"),
-                                detail=f"{len(media)} image(s) not scanned; image redaction arrives in Phase 3"))
     return findings
 
 

@@ -19,6 +19,7 @@ from unleak.core.contracts import (
 )
 from unleak.core.pii.engine import detect_text
 from unleak.formats.base import DetectResult, register
+from unleak.formats.office import media
 from unleak.formats.office import ooxml as ox
 
 TC = "http://schemas.microsoft.com/office/spreadsheetml/2018/threadedcomments"
@@ -73,7 +74,9 @@ class XlsxAdapter:
                     for det in detect_text(value, f"{name}#c{ref}", options.entities):
                         secrets.append(value[det.location.start : det.location.end])
                         detections.append(det)
-        return DetectResult(detections, secrets)
+        extra, notes = [], []
+        media.detect(pkg, options, detections, secrets, extra, notes)
+        return DetectResult(detections, secrets, extra_edits=extra, notes=notes)
 
     def apply(self, data: bytes, plan: Plan) -> bytes:
         pkg = ox.Package.read(data)
@@ -108,6 +111,7 @@ class XlsxAdapter:
                 ox.anonymise_authors(root, ("displayName", "userId"))
                 pkg.parts[name] = ox.serialise(root)
             ox.scrub_properties(pkg)
+        media.apply(pkg, plan)
         return pkg.write()
 
     def verify(self, data: bytes, secrets: list[str]) -> VerifyReport:
@@ -129,6 +133,7 @@ class XlsxAdapter:
                                             location=Location(part=name),
                                             detail="comment author names present"))
         findings += ox.property_findings(pkg)
+        findings += media.findings(pkg, secrets)
         findings += ox.secret_findings(pkg, secrets)
         return ox.make_report(self.kind, findings)
 
