@@ -234,9 +234,13 @@ def test_trace_mark_survives_shield_and_shield_survives_trace(shielded_png, tiny
     assert after > 0.5 * shielded.report["protection"]["as_saved"]
 
 
-def test_pipeline_redacts_then_shields():
+def test_pipeline_redacts_then_shields(monkeypatch):
+    import functools
+
     from unleak import pipeline
 
+    # The plumbing, not the protection (tested above): 2 steps at 128 px instead of 30 at 512.
+    monkeypatch.setattr(pipeline, "shield_output", functools.partial(pipeline.shield_output, steps=2, work_size=128))
     sample = C.jpeg_photo()
     result = pipeline.remove(sample.data, JobOptions(shield=True, shield_strength="light"))
     assert result.shield and result.shield["strength"] == "light"
