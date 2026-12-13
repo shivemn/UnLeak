@@ -28,13 +28,14 @@ you download the result or when the job expires.
 | Text and CSV | Encoding, byte-order mark and line endings kept | Values still present |
 | Email (.eml) | Headers, every body part, attachments (recursively); routing headers dropped; attachments it cannot check are removed | Every part and attachment |
 | Images (JPEG, PNG, WebP, TIFF, HEIC) | Faces, number plates, QR codes and any text the recognisers below find (read with OCR); screenshot and ID copy modes; GPS, camera details, XMP and thumbnails removed | Text, faces, plates and QR codes still visible; GPS, serial numbers, EXIF thumbnails, XMP, hidden colour under transparent pixels |
+| Video (MP4, MOV, WebM, MKV) | Faces, number plates, QR codes and identifiers on screen, frame by frame; GPS location, camera tags, subtitles and data streams removed; audio copied unchanged or dropped | Faces, plates and identifiers still visible; GPS and other metadata; subtitle, telemetry and attachment streams |
 
 Indian identifiers are first class: Aadhaar (Verhoeff check), Aadhaar VID, PAN
 (holder type), GSTIN (mod-36 check), IFSC, UPI IDs, vehicle numbers, passport and
 voter ID, plus cards (Luhn), phone numbers, email addresses and one-time passwords.
 Masked Aadhaar (`XXXX XXXX 1234`) is supported.
 
-Not yet: video and audio. That is the next phase.
+Not yet: spoken personal data in audio (and in videos' sound). That is the next phase.
 
 ### Scanned PDFs
 
@@ -81,6 +82,30 @@ redaction deletes the image pixels under them, whatever the image's encoding
   this: an ID found by chance is redacted completely, face included.
 - **Detect small, edit big.** Detectors see a copy at most 1280 px on its long side
   and run in parallel; the edit happens at full resolution.
+
+### Video
+
+- **Every frame, not a sample.** Faces are looked for in every frame, number
+  plates in every second frame, and on-screen text and QR codes about once a
+  second (OCR is slow). Sightings are linked into tracks, gaps are filled by
+  moving the box between sightings, and an object seen again in the same place
+  within 3 s (a parked car hidden by someone walking past) is covered throughout.
+  Text is covered from up to a second before it is first read until up to a
+  second after, because it may have appeared between two readings.
+- **Reviewable plan.** Each track is cut into quarter-second edits, each one box
+  over a range of frames, so a plan can be reviewed and replayed like any other.
+- **Same video back.** Every frame keeps its timestamp (variable frame rates and
+  audio stay in sync), the resolution is unchanged, and rotation is applied to
+  the pixels instead of a flag. The video is re-encoded (H.264, or VP9 for WebM)
+  at visually lossless quality; the audio is copied bit for bit, or dropped with
+  `--drop-audio`. Metadata (including GPS location), subtitles, camera telemetry
+  and cover art are never carried over.
+- **Verified by watching again.** The output is decoded and read every half
+  second, at moments between the ones Detect read text on; anything still
+  visible is added and the video redacted again, or the job fails.
+- About 3 s per second of 1080p30 video on 4 vCPUs (detect, redact and verify).
+  Videos are processed as jobs, up to 10 minutes long by default
+  (`UNLEAK_VIDEO_MAX_SECONDS`), never through `/v1/quick`.
 
 ### Trace: know who leaked a copy
 
@@ -153,6 +178,8 @@ unleak verify someone-elses.pdf --fix    # repair a PDF's hidden leaks
 unleak redact holiday.jpg                # faces, plates, signs, GPS
 unleak redact aadhaar.jpg --mode id_copy --stamp "HDFC Bank KYC"
 unleak models                            # fetch the face and plate models once
+unleak redact dashcam.mp4                # faces, plates, numbers on screen; GPS removed
+unleak redact call.mp4 --drop-audio      # and remove the sound
 
 unleak models --shield                   # Shield's encoders (needs unleak[shield])
 unleak shield me.jpg                     # protect against AI editing -> me.shielded.jpg
@@ -316,6 +343,10 @@ repository.
   C2PA validators show it as untrusted until it is issued by a CA on the C2PA
   trust list. The signature and hashes still verify.
 
+- Video: speech is not checked yet: the audio is kept as it is unless dropped,
+  and Verify says so. Text shown for less than about a second can be missed, and
+  is then covered only if Verify happens to see it. HDR and 10-bit video come
+  back as 8-bit SDR. Only the first video stream is kept.
 - Images: number plates use a stopgap open model (open-image-models, YOLOv9 tiny).
   The fine-tuned RF-DETR detector for plates, ID cards, screens, avatars and
   signatures is not trained yet, so screenshot avatars are found with circle
