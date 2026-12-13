@@ -355,7 +355,8 @@ repository.
   services). Treat it as one layer, with Trace and with sharing less.
 - Shield's unit tests use randomly initialised VAEs of the same architecture
   (same code path and cost); CI only downloads the real ones, when it
-  builds the image. Its effect on real editors is unmeasured:
+  builds the image. Its effect on real editors is unmeasured: run
+  `notebooks/shield_eval_kaggle.ipynb` on a free Kaggle GPU, or
   run `scripts/shield_eval.py` with `unleak models --shield` and an img2img model.
 - Shield's encoder weights are pinned by SHA-256 to the files CI downloaded from
   Hugging Face; the hashes have not been compared with ones the publishers state.
