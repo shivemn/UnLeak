@@ -314,6 +314,9 @@ fetched while a job runs.
 
 ## Deploying
 
+Step by step for an Oracle Cloud A1 server, with checks, day-to-day operation and
+secret rotation: [docs/deploy.md](docs/deploy.md). In short:
+
 ```bash
 cp .env.example .env    # fill in the secrets
 sudo swapoff -a         # keep scratch bytes in RAM
@@ -332,6 +335,15 @@ jobs then fail with "Shield is not installed on this server".
 
 On Oracle Always Free, convert the account to pay-as-you-go (still free within the
 limits) so idle instances are not reclaimed.
+
+Each stage that reads an upload runs in [nsjail](https://github.com/google/nsjail)
+(built into the image at a pinned release): no network, a read-only system, only
+its own job's folder, memory, CPU and file limits, and a system-call filter. The
+worker container needs a few capabilities to create those namespaces (see
+`compose.yaml`); `UNLEAK_SANDBOX=process` falls back to resource limits only.
+Scratch files are encrypted per job (AES-256-GCM) with a key kept in the job
+record and forgotten when the job ends, so anything a crash leaves behind is
+unreadable; the API and workers share `UNLEAK_SCRATCH_SECRET` to read the keys.
 
 ## Development
 
@@ -387,10 +399,11 @@ repository.
 - Images: text much smaller than about 1/100 of the image's long side can be
   missed by OCR at 1280 px. Review mode shows what was found before anything is
   applied.
-- Images: on Linux ARM64 (including Oracle A1) JPEGs are re-encoded at quality
-  95 instead of edited block by block, because jpeglib publishes no ARM64 wheel
-  and its source package does not build (its C headers are missing). The
-  quality report says so. Other formats are unaffected.
+- Images: jpeglib (block-level JPEG editing) publishes no ARM64 wheel and its
+  PyPI source does not build (its C headers are missing). The Docker image builds
+  it from its GitHub source, so the ARM64 image edits JPEGs block by block; a
+  plain `pip install` on ARM64 leaves it out and re-encodes JPEGs at quality 95,
+  which the quality report says.
 - Images: CMYK JPEGs are re-encoded at quality 95 (noted in the quality report);
   multi-page TIFFs are refused.
 
@@ -405,8 +418,9 @@ repository.
 - Pictures in Office files are scanned when they are JPEG, PNG, WebP or TIFF;
   EMF and WMF drawings, GIF and SVG are reported as not checked. On typed PDF
   pages, pictures smaller than 1.5% of the page (logos, icons) are not read.
-- `fscrypt` per-job encryption and the nsjail sandbox are wired as hooks and need
-  a Linux host to exercise.
+- The sandbox is tested on x86-64 and ARM64 Linux in CI, but whether a given
+  host lets the worker create namespaces depends on its kernel and AppArmor
+  settings: check it once after deploying (docs/deploy.md, section 5).
 
 ## License
 
