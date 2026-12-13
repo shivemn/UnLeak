@@ -20,11 +20,11 @@ you download the result or when the job expires.
 
 | Format | Find and remove | Check someone else's redaction |
 | --- | --- | --- |
-| PDF (text) | Page text, comments, form values; metadata, XMP, attachments, JavaScript and old revisions removed | Text or images under boxes, unapplied redactions, hidden text, old revisions, layers switched off, extras; `--fix` repairs them |
+| PDF (text) | Page text, comments, form values, and pictures on the page (a pasted ID card is read like a photo); metadata, XMP, attachments, JavaScript and old revisions removed | Text or images under boxes, unapplied redactions, hidden text, old revisions, layers switched off, extras; `--fix` repairs them |
 | PDF (scanned) | Identifiers, faces and QR codes read off the page image with OCR; the pixels themselves are blanked, and any OCR text layer with them | Personal data visible on the scan; an OCR text layer holding words the picture no longer shows; `--fix` removes that text and keeps the picture |
-| Word (.docx) | Body, headers, footers, footnotes, comments, values split across runs; tracked deletions and author names removed | Values still present anywhere in the package, tracked deletions, author names, properties, thumbnail |
-| Excel (.xlsx) | Shared and inline strings, numbers stored as numbers, hidden sheets, comments | Same as Word |
-| PowerPoint (.pptx) | Slides, speaker notes, comments | Same as Word |
+| Word (.docx) | Body, headers, footers, footnotes, comments, values split across runs, and every picture (redacted like a photo, EXIF removed); tracked deletions and author names removed | Values still present anywhere in the package, in a picture, or in a picture's EXIF (GPS); tracked deletions, author names, properties, thumbnail |
+| Excel (.xlsx) | Shared and inline strings, numbers stored as numbers, hidden sheets, comments, pictures | Same as Word |
+| PowerPoint (.pptx) | Slides, speaker notes, comments, pictures | Same as Word |
 | Text and CSV | Encoding, byte-order mark and line endings kept | Values still present |
 | Email (.eml) | Headers, every body part, attachments (recursively); routing headers dropped; attachments it cannot check are removed | Every part and attachment |
 | Images (JPEG, PNG, WebP, TIFF, HEIC) | Faces, number plates, QR codes and any text the recognisers below find (read with OCR); screenshot and ID copy modes; GPS, camera details, XMP and thumbnails removed | Text, faces, plates and QR codes still visible; GPS, serial numbers, EXIF thumbnails, XMP, hidden colour under transparent pixels |
@@ -401,7 +401,9 @@ repository.
   no JBIG2 sample is in the test corpus.
 - PDFs: the width of a redaction box can hint at the length of what was removed.
   Unleak reports this as a low-severity finding; it does not re-typeset lines.
-- Images inside Office files are reported but not yet scanned.
+- Pictures in Office files are scanned when they are JPEG, PNG, WebP or TIFF;
+  EMF and WMF drawings, GIF and SVG are reported as not checked. On typed PDF
+  pages, pictures smaller than 1.5% of the page (logos, icons) are not read.
 - `fscrypt` per-job encryption and the nsjail sandbox are wired as hooks and need
   a Linux host to exercise.
 
