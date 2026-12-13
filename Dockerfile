@@ -50,7 +50,8 @@ RUN --mount=type=bind,from=build,source=/wheels,target=/wheels \
     extras=server; models=""; [ "$SHIELD" = 1 ] && extras=server,shield && models=--shield; \
     [ "$SPEECH" = 1 ] && models="$models --speech"; \
     pip install --no-cache-dir --no-index --find-links=/wheels "unleak[$extras]" \
- && if [ "$(uname -m)" = aarch64 ]; then pip install --no-cache-dir --no-index --find-links=/wheels jpeglib; fi \
+ && if [ "$(uname -m)" = aarch64 ]; then \
+      pip install --no-cache-dir --no-index --no-deps --find-links=/wheels jpeglib; fi \
  && unleak models $models && chmod -R a+rX /models \
  && useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin unleak \
  && mkdir /scratch && chown unleak /scratch && chmod 700 /scratch \
