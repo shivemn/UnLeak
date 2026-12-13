@@ -21,6 +21,10 @@
 		-Server
 	}
 
+	# Counters are for the operator: read them on the server (see docs/deploy.md).
+	@internal path /metrics
+	respond @internal 404
+
 	reverse_proxy api:8000 {
 		header_up X-Real-IP {remote_host}
 		transport http {
