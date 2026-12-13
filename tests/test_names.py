@@ -248,3 +248,13 @@ def test_a_flagged_phrase_goes_in_every_case_and_a_name_inside_a_longer_word_sta
     out = result.output.decode()
     assert "committee" not in out.lower() and " Ravi." not in out and "Ravi " not in out
     assert "Ravindra" in out
+
+
+def test_hits_below_the_planners_minimum_are_not_reported(real_names, monkeypatch):
+    """A low model threshold must not report names the planner then leaves in (Verify would fail)."""
+    low = names.GlinerNames(real_names.model, threshold=0.1)
+    monkeypatch.setattr(engine, "_ner", low)
+    monkeypatch.setattr(engine, "_ner_tried", True)
+    text = "Letter from Ramesh Kumar Iyer.\n" + FILLER * 20 + "\nYours sincerely,\nAnanya Bhattacharya\n"
+    result = pipeline.remove(text.encode(), JobOptions(use_ner=True))
+    assert b"Ramesh Kumar Iyer" not in result.output

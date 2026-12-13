@@ -18,8 +18,12 @@ from unleak.core.contracts import (
     Plan,
     RedactStyle,
 )
+from unleak.core.pii.recognisers import MIN_CONFIDENCE as RULES_MIN_CONFIDENCE
 
 DEFAULT_ENTITIES: frozenset[EntityType] = frozenset(EntityType) - {EntityType.CUSTOM}
+# Detections below this are not redacted, so no detector may report anything below it as found
+# (Verify would then look for a value that was never removed). The rules use the same minimum.
+MIN_CONFIDENCE = RULES_MIN_CONFIDENCE
 REDACTED_TOKEN = "[redacted]"  # noqa: S105 - not a credential
 
 
@@ -37,7 +41,7 @@ def build_plan(
     kind: FileKind,
     detections: Iterable[Detection],
     entities: Iterable[EntityType] | None = None,
-    min_confidence: float = 0.5,
+    min_confidence: float = MIN_CONFIDENCE,
     partial_aadhaar: bool = False,
     strip_metadata: bool = True,
     blur_faces: bool = False,

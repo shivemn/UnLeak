@@ -53,7 +53,8 @@ MODELS: dict[str, NerModel] = {
 DEFAULT = "pii-base"
 
 LABELS = {"person": EntityType.PERSON, "address": EntityType.ADDRESS, "organization": EntityType.ORGANISATION}
-THRESHOLD = 0.4  # redaction: a missed name costs more than an extra one; review mode shows both
+# The planner redacts from 0.5 up: a lower threshold would report names that are then left in.
+THRESHOLD = 0.5
 
 # GLiNER's own word splitter, so window sizes are in the units it truncates by.
 _WORD = re.compile(r"\w+(?:[-_]\w+)*|\S")

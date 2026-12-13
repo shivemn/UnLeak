@@ -101,7 +101,12 @@ def detect_text(
     matches = find_all(text, wanted)
     backend = ner() if use_ner else None
     if backend is not None:
-        ner_matches = [m for m in _names(backend, text) if wanted is None or m.entity in wanted]
+        from unleak.core.planner import MIN_CONFIDENCE
+
+        # Below the planner's minimum a hit would be reported but not removed, and Verify would
+        # then rightly find it still there: whatever the model's own threshold, drop those.
+        ner_matches = [m for m in _names(backend, text)
+                       if m.confidence >= MIN_CONFIDENCE and (wanted is None or m.entity in wanted)]
         matches = resolve_overlaps(matches + ner_matches)
     return [
         Detection(

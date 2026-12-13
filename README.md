@@ -411,7 +411,7 @@ repository.
   lower recognition. [docs/speech-eval.md](docs/speech-eval.md) explains how to
   measure it on consented recordings with `scripts/speech_eval.py`. English only.
 - Names (`--names`): measured only on a small set of invented Indian-context
-  sentences (every name found; a river and a festival named after people were also
+  sentences (every name found; a river that shares a person's name was also
   flagged). Unusual names, initials and names written in lower case are harder;
   review mode shows what was found. It needs `unleak[ner]`, which brings in
   PyTorch, and about 8 GB of address space per stage (about 1.5 to 2.5 GB in use);
