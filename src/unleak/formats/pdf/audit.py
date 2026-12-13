@@ -355,14 +355,14 @@ def _bio(data: bytes):
     return BytesIO(data)
 
 
-def _audit_scan(page: pymupdf.Page, secrets: list[str],
-                pii_severity: Severity) -> tuple[list[Finding], str | None]:
+def _audit_scan(page: pymupdf.Page, secrets: list[str], pii_severity: Severity,
+                within: list[Box] | None = None) -> tuple[list[Finding], str | None]:
     """Read a scanned page's pixels: what is still visible on it, and the words seen."""
     part = scan.part_name(page.number + 1)
     if not scan.available():
         return [Finding(type=FindingType.REMAINING_PII, severity=Severity.HIGH, location=Location(part=part),
                         detail="scanned page not checked: OCR needs unleak[image]")], None
-    read = scan.read(page)
+    read = scan.read(page, within=within)
     findings = [Finding(type=FindingType.REMAINING_PII, severity=pii_severity,
                         location=Location(part=part, box=h.box),
                         detail=f"visible {h.entity.value} on a scanned page", preview=h.preview)
@@ -387,6 +387,8 @@ def audit_pdf(data: bytes, secrets: list[str] | None = None, pii_severity: Sever
             if scan.is_scanned(page):
                 scan_findings, seen = _audit_scan(page, secrets or [], pii_severity)
                 findings += scan_findings
+            elif areas := scan.pictures(page):
+                findings += _audit_scan(page, secrets or [], pii_severity, within=areas)[0]
             findings += _audit_text(page, overlays, seen)
             findings += _audit_annotations(page)
             findings += _audit_images(doc, page, overlays)

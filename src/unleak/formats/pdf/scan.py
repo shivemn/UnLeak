@@ -49,14 +49,38 @@ def is_scanned(page: pymupdf.Page) -> bool:
     return grid.mean() >= COVERAGE
 
 
+MIN_PICTURE_FRACTION = 0.015  # of the page: smaller pictures (logos, icons) are not read
+MIN_PICTURE_SIDE = 40.0  # points
+
+
+def pictures(page: pymupdf.Page) -> list[Box]:
+    """Pictures on a page that is not a scan, big enough to hold an ID, a face or a
+    screenshot: a photo of an Aadhaar card pasted into a typed letter."""
+    area = page.rect.width * page.rect.height
+    out = []
+    for info in page.get_image_info():
+        r = pymupdf.Rect(info["bbox"]) & page.rect
+        if r.is_empty or min(r.width, r.height) < MIN_PICTURE_SIDE or r.width * r.height < MIN_PICTURE_FRACTION * area:
+            continue
+        out.append(Box(x0=r.x0, y0=r.y0, x1=r.x1, y1=r.y1))
+    return out
+
+
+def _inside(box: Box, areas: list[Box]) -> bool:
+    return any(box.overlap_ratio(a) > 0.5 for a in areas)
+
+
 @dataclass
 class Rendered:
     img: np.ndarray  # RGB, as displayed (rotation applied)
     zoom: float
     derotate: pymupdf.Matrix
+    origin: tuple[float, float] = (0.0, 0.0)  # top-left of a clipped render, in page coordinates
 
     def to_pdf(self, box: Box) -> Box:
-        r = pymupdf.Rect(box.x0 / self.zoom, box.y0 / self.zoom, box.x1 / self.zoom, box.y1 / self.zoom)
+        ox, oy = self.origin
+        r = pymupdf.Rect(ox + box.x0 / self.zoom, oy + box.y0 / self.zoom,
+                         ox + box.x1 / self.zoom, oy + box.y1 / self.zoom)
         r = r * self.derotate
         return Box(x0=r.x0, y0=r.y0, x1=r.x1, y1=r.y1)
 
@@ -66,6 +90,16 @@ def render(page: pymupdf.Page, long_side: int = RENDER_LONG_SIDE) -> Rendered:
     pix = page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), colorspace=pymupdf.csRGB, alpha=False)
     img = np.frombuffer(pix.samples, np.uint8).reshape(pix.h, pix.w, 3).copy()
     return Rendered(img, zoom, page.derotation_matrix)
+
+
+def render_area(page: pymupdf.Page, area: Box, long_side: int = 1280) -> Rendered:
+    """One picture on an unrotated page, at up to the size the detectors read, so a
+    small pasted picture is not shrunk away with the rest of the page."""
+    clip = pymupdf.Rect(area.x0, area.y0, area.x1, area.y1)
+    zoom = min(8.0, max(1.0, long_side / max(clip.width, clip.height)))
+    pix = page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), clip=clip, colorspace=pymupdf.csRGB, alpha=False)
+    img = np.frombuffer(pix.samples, np.uint8).reshape(pix.h, pix.w, 3).copy()
+    return Rendered(img, zoom, pymupdf.Identity, (clip.x0, clip.y0))
 
 
 @dataclass
@@ -109,12 +143,29 @@ def compact(text: str) -> str:
     return "".join(_WORD.findall(folded))
 
 
-def read(page: pymupdf.Page, entities=None, partial_aadhaar: bool = False, visual: bool = True) -> ScanRead:
-    """OCR the page and find identifiers, faces and QR codes on it."""
+def read(page: pymupdf.Page, entities=None, partial_aadhaar: bool = False, visual: bool = True,
+         within: list[Box] | None = None) -> ScanRead:
+    """OCR the page and find identifiers, faces and QR codes on it. With ``within``,
+    only what lies inside those areas (the pictures on a typed page) counts: the
+    typed text is handled by the text layer."""
+    if within is not None and page.rotation == 0:
+        renders = [render_area(page, a) for a in within]
+    else:
+        renders = [render(page)]
+    hits, texts = [], []
+    for rendered in renders:
+        found, rows = _detect(rendered.img, entities, partial_aadhaar, visual)
+        hits += [ScanHit(f.entity, rendered.to_pdf(f.box), f.confidence, f.detector, f.preview, f.secret)
+                 for f in found]
+        texts.append(" ".join(r.text for r in rows))
+    if within is not None:
+        hits = [h for h in hits if _inside(h.box, within)]
+    return ScanRead(hits, compact(" ".join(texts)))
+
+
+def _detect(img: np.ndarray, entities, partial_aadhaar: bool, visual: bool):
     from unleak.formats.image import detect as D  # noqa: N812
 
-    rendered = render(page)
-    img = rendered.img
     jobs = {"rows": lambda: D.ocr_rows(img)}
     if visual:
         jobs["qr"] = lambda: D.qr_codes(img)
@@ -122,6 +173,4 @@ def read(page: pymupdf.Page, entities=None, partial_aadhaar: bool = False, visua
     res = D.run_all(**jobs)
     found = D.text_pii(res["rows"], entities, partial_aadhaar, img)
     found += res.get("qr", []) + res.get("faces", [])
-    hits = [ScanHit(f.entity, rendered.to_pdf(f.box), f.confidence, f.detector, f.preview, f.secret)
-            for f in found if entities is None or f.entity in entities]
-    return ScanRead(hits, compact(" ".join(r.text for r in res["rows"])))
+    return [f for f in found if entities is None or f.entity in entities], res["rows"]

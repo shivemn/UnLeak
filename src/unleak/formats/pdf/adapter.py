@@ -42,7 +42,7 @@ class PdfAdapter:
     def detect(self, data: bytes, options: JobOptions) -> DetectResult:
         detections: list[Detection] = []
         secrets: list[str] = []
-        scanned = unread = 0
+        scanned = unread = pictured = 0
         with _open(data) as doc:
             for page in doc:
                 pt = page_text(page)
@@ -60,6 +60,9 @@ class PdfAdapter:
                         unread += 1  # Verify fails the job: an unread scan cannot be called clean
                     else:
                         detections += self._scan(page, options, text_hits, secrets)
+                elif (areas := scan.pictures(page)) and scan.available():
+                    pictured += 1
+                    detections += self._scan(page, options, text_hits, secrets, within=areas)
                 for annot in page.annots() or []:
                     content = (annot.info or {}).get("content", "") or ""
                     part = f"annot:{pt.number}:{annot.xref}"
@@ -73,17 +76,20 @@ class PdfAdapter:
                         secrets.append(value[det.location.start : det.location.end])
                         detections.append(det)
         notes = []
+        if pictured:
+            notes.append(f"pictures on {pictured} typed page(s) read with OCR")
         if scanned:
             notes.append(f"{scanned} scanned page(s) read with OCR" if not unread else
                          f"{unread} scanned page(s) not read: OCR needs unleak[image]")
         return DetectResult(detections, secrets, notes=notes)
 
     @staticmethod
-    def _scan(page, options: JobOptions, text_hits: list[Detection], secrets: list[str]) -> list[Detection]:
+    def _scan(page, options: JobOptions, text_hits: list[Detection], secrets: list[str],
+              within=None) -> list[Detection]:
         """Identifiers, faces and QR codes in the page's pixels. A value the text layer
         already placed exactly is not added twice."""
         out = []
-        read = scan.read(page, options.entities, options.partial_aadhaar)
+        read = scan.read(page, options.entities, options.partial_aadhaar, within=within)
         for h in read.hits:
             if any(t.entity is h.entity and t.location.box is not None
                    and (t.location.box.overlap_ratio(h.box) > 0.5 or h.box.overlap_ratio(t.location.box) > 0.5)
