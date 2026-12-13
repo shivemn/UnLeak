@@ -120,7 +120,16 @@ redaction deletes the image pixels under them, whatever the image's encoding
   two three four F" and "oh" for zero become digits and letters before the same
   recognisers that read documents look at them, and any other run of six or more
   digits read out is treated as an identifier too (account, card and reference
-  numbers). A lone "one" ("one time password") stays a word.
+  numbers), as is any mix of eight or more letters and digits, so a PAN with one
+  letter misheard is still covered. A lone "one" ("one time password") stays a word.
+- **Addresses and names.** "rahul dot sharma at the rate example dot com" and
+  "rahul at okaxis" are put back together into an email address or UPI ID (only
+  with a known domain ending or UPI handle, and a near miss like "occaxis"), so
+  "meet at five dot thirty" stays as it is. With `--names` (API: `names=true`)
+  names and addresses are found too, by the same model that reads documents.
+- **Noise and phone lines.** Measured on the synthetic voice: every identifier is
+  still found with background noise as loud as the voice (0 dB), on an 8 kHz phone
+  line, and in Opus voice notes at 8 kbps.
 - **Bleeped, not cut.** Each match, padded by a fraction of a second, becomes a
   1 kHz tone with short fades, so the recording keeps its length and nothing
   else moves. WAV and FLAC stay lossless and every other sample is
@@ -230,8 +239,8 @@ sniff -> parse -> detect -> plan -> (review) -> apply -> verify -> deliver
 - **Sniff** decides the format from the bytes, never the file name, and rejects
   polyglots (a file that is valid as two formats at once).
 - **Detect** finds candidate values with validated recognisers and context words,
-  and records each value's exact location. An optional NER model (GLiNER) adds
-  names and addresses.
+  and records each value's exact location. With `--names`, an optional NER model
+  (GLiNER, `unleak[ner]`) adds names and addresses.
 - **Plan** turns detections into a list of edits. The plan is the contract between
   stages: it can be reviewed, edited and replayed, and it has a stable digest.
 - **Apply** edits the file in its own format. PDFs use true redaction (the text,
@@ -385,10 +394,13 @@ repository.
   C2PA validators show it as untrusted until it is issued by a CA on the C2PA
   trust list. The signature and hashes still verify.
 
-- Audio: tested with a synthetic voice (Piper), not real callers; accents, noise,
-  crosstalk and phone-line quality will lower recognition. Spoken email
-  addresses ("at the rate ... dot com") and names are not recognised yet.
-  English only.
+- Audio: measured with a synthetic voice (Piper), degraded with noise and a phone
+  line, but not with real callers; accents, crosstalk and code-mixed speech will
+  lower recognition. [docs/speech-eval.md](docs/speech-eval.md) explains how to
+  measure it on consented recordings with `scripts/speech_eval.py`. English only.
+- Names (`--names`) need the GLiNER model (`unleak[ner]`), downloaded from Hugging
+  Face on first use and not yet pinned or tested in CI; without it the result
+  says that names were not checked.
 - Video: text shown for less than about a second can be missed, and
   is then covered only if Verify happens to see it. HDR and 10-bit video come
   back as 8-bit SDR. Only the first video stream is kept.
