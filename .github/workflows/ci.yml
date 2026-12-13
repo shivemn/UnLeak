@@ -65,9 +65,12 @@ jobs:
             --cap-add SYS_ADMIN --cap-add SETUID --cap-add SETGID --cap-add SYS_CHROOT \
             --cap-add DAC_OVERRIDE --cap-add KILL \
             --security-opt no-new-privileges:true --security-opt seccomp=unconfined \
-            --security-opt apparmor=unconfined unleak:ci \
-            nsjail --mode o --quiet --chroot / --user 10001:10001:1 --group 10001:10001:1 \
-              -- /bin/sh -c 'test "$(id -u)" = 10001 && grep -q "10001 *10001" /proc/self/uid_map && ! getent hosts github.com'
+            --security-opt apparmor=unconfined --tmpfs /scratch:uid=10001,gid=10001,mode=0700 unleak:ci \
+            sh -c 'nsjail --mode o --quiet --chroot / --user 10001:10001:1 --group 10001:10001:1 \
+                     --disable_proc --tmpfsmount /proc --bindmount_ro /proc/cpuinfo:/proc/cpuinfo \
+                     --bindmount /scratch:/scratch \
+                     -- /bin/sh -c "test \$(id -u) = 10001 && test \"\$(ls /proc)\" = cpuinfo && ! getent hosts github.com && touch /scratch/f" \
+                   && test "$(stat -c %u:%g /scratch/f)" = 10001:10001'
       - name: JPEGs are edited block by block (jpeglib is in the image)
         run: docker run --rm unleak:ci python -c "from unleak.formats.image import jpeg; assert jpeg.available()"
       - name: Model checksums (recorded on first download; pin unpinned ones in the code)

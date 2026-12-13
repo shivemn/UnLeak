@@ -69,9 +69,11 @@ each checked against a pinned SHA-256. Later builds reuse most of it.
 docker compose ps                                   # all services "running" / "healthy"
 curl -fs https://YOUR-DOMAIN/healthz                # {"ok":true}, over a real certificate
 
-# The sandbox works on this host, as the unprivileged unleak user (prints 10001 10001 1)
+# The sandbox works on this host, as the unprivileged unleak user, seeing no processes
+# (prints "10001 cpuinfo")
 docker compose exec worker nsjail --mode o --quiet --chroot / --user 10001:10001:1 --group 10001:10001:1 \
-  -- /bin/sh -c 'cat /proc/self/uid_map'
+  --disable_proc --tmpfsmount /proc --bindmount_ro /proc/cpuinfo:/proc/cpuinfo \
+  -- /bin/sh -c 'echo $(id -u) $(ls /proc)'
 
 # JPEGs are edited block by block on ARM64 (prints True)
 docker compose exec worker python -c "from unleak.formats.image import jpeg; print(jpeg.available())"

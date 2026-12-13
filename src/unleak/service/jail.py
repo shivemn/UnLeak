@@ -32,6 +32,10 @@ _ENV = ("UNLEAK_SCRATCH_ROOT", "UNLEAK_MODEL_DIR", "UNLEAK_OFFLINE", "UNLEAK_TRA
         "UNLEAK_TRACE_PREVIOUS_SECRETS", "UNLEAK_SHIELD_STEPS", "UNLEAK_SHIELD_WORK_SIZE", "UNLEAK_SHIELD_THREADS",
         "UNLEAK_SHIELD_DEVICE", "UNLEAK_SPEECH_MODEL", "UNLEAK_SPEECH_THREADS", "UNLEAK_VIDEO_MAX_SECONDS",
         "UNLEAK_AUDIO_MAX_SECONDS", "HF_HOME", "HF_HUB_OFFLINE", "PATH", "LANG", "PYTHONPATH")
+# No /proc of its own: Docker masks parts of the container's /proc, so the kernel refuses to
+# mount a new one; and the container's, seen through the chroot, would show the worker's and
+# other jobs' processes. An empty /proc instead, with only the CPU description ONNX Runtime reads.
+PROC = ("--disable_proc", "--tmpfsmount", "/proc", "--bindmount_ro", "/proc/cpuinfo:/proc/cpuinfo")
 # Inside the jail these are fresh, private tmpfs mounts, not the shared system ones.
 JAIL_TMP = "/tmp"  # noqa: S108
 JAIL_SHM = "/dev/shm"  # noqa: S108
@@ -63,6 +67,7 @@ def command(task: TaskMessage, settings, memory_mb: int, cpu_s: int, wall_s: flo
     cmd = [
         nsjail, "--mode", "o", "--quiet",
         "--chroot", "/",                      # the whole system, read-only
+        *PROC,
         # Whoever owns the job folder (the image's unleak user), so the stage can use its files.
         # inside:outside:count, spelled out: "--user N" alone maps N to whoever runs nsjail,
         # which in the worker is root.

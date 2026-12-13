@@ -30,7 +30,7 @@ def _usable() -> bool:
     nsjail = jail.binary()
     if not nsjail:
         return False
-    probe = subprocess.run([nsjail, "--mode", "o", "--quiet", "--chroot", "/", "--", "/bin/true"],  # noqa: S603
+    probe = subprocess.run([nsjail, "--mode", "o", "--quiet", "--chroot", "/", *jail.PROC, "--", "/bin/true"],  # noqa: S603
                            capture_output=True, timeout=30, check=False)
     return probe.returncode == 0
 
@@ -114,6 +114,28 @@ def test_the_job_database_is_hidden(env):
     assert b"db hidden" in result.stdout, result.stderr.decode()[-300:]
 
 
+def test_no_other_process_is_visible_and_onnx_runtime_still_runs(env):
+    """/proc is empty but for the CPU description: nothing of the worker or of other jobs."""
+    pytest.importorskip("onnxruntime")
+    from unleak.formats.image.models import ModelUnavailable, ensure
+
+    try:
+        model = ensure("plates")
+    except ModelUnavailable as exc:
+        pytest.skip(str(exc))
+    result = _probe(env, f"""
+        import json, os
+        import numpy as np
+        import onnxruntime as ort
+        s = ort.InferenceSession({str(model)!r}, providers=["CPUExecutionProvider"])
+        i = s.get_inputs()[0]
+        s.run(None, {{i.name: np.zeros((1, 3, 640, 640), np.float32)}})
+        print(json.dumps(sorted(os.listdir("/proc"))))
+    """)
+    assert result.returncode == 0, result.stderr.decode()[-500:]
+    assert json.loads(result.stdout.decode().strip().splitlines()[-1]) == ["cpuinfo"]
+
+
 def test_forbidden_system_calls_kill_the_stage(env):
     result = _probe(env, """
         import ctypes
@@ -155,15 +177,21 @@ def test_the_stage_never_runs_as_root_outside(tmp_path):
         for path in (base / "scratch", folder):
             os.chown(path, 65534, 65534)
         cmd = jail.command(TaskMessage(job_id=job.id, stage="detect"), settings, 1024, 30, 30, 1)
-        cmd = cmd[:cmd.index("--") + 1] + ["/bin/sh", "-c", "id -u; cat /proc/self/uid_map"]
+        # What the stage writes shows, outside, who it really is (its /proc is not there to ask).
+        cmd = cmd[:cmd.index("--") + 1] + ["/bin/sh", "-c", f"id -u; touch {folder}/made-by-stage"]
         # This machine's Python may sit in a folder only root can enter; the shell needs none of it.
-        while "--bindmount_ro" in cmd:
-            i = cmd.index("--bindmount_ro")
-            del cmd[i:i + 2]
+        i = 0
+        while "--bindmount_ro" in cmd[i:]:
+            i = cmd.index("--bindmount_ro", i)
+            if cmd[i + 1].startswith("/proc/"):
+                i += 2
+            else:
+                del cmd[i:i + 2]
         result = subprocess.run(cmd, capture_output=True, timeout=60, check=False)  # noqa: S603
         assert result.returncode == 0, result.stderr.decode()[-400:]
-        uid, *mapping = result.stdout.decode().split()
-        assert uid == "65534" and mapping[:2] == ["65534", "65534"]
+        assert result.stdout.decode().split() == ["65534"]
+        made = (folder / "made-by-stage").stat()
+        assert (made.st_uid, made.st_gid) == (65534, 65534)
         assert b"root-level access" not in result.stderr
     finally:
         shutil.rmtree(base, ignore_errors=True)
