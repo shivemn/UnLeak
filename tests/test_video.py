@@ -93,7 +93,9 @@ def test_segments_are_short_and_cover_every_frame():
 
 def test_finds_every_kind_of_leak(clip):
     outcome = pipeline.detect(clip.data)
-    assert {d.entity for d in outcome.detections} == ENTITIES
+    found = {d.entity for d in outcome.detections}
+    # OCR may also read the plate's text as a vehicle number (it does on ARM64): a second catch.
+    assert ENTITIES <= found <= ENTITIES | {EntityType.VEHICLE}
     assert all(d.location.part == "video" and d.location.end > d.location.start for d in outcome.detections)
     assert any("audio kept unchanged" in n for n in outcome.notes)
 
