@@ -101,6 +101,7 @@ def _reconstruction(models, x0, x) -> dict:
         return {}
     with torch.no_grad():
         def db(img):
+            img = img.to(m.device)
             rec = m.decode(m.encode(img))
             mse = float(torch.mean((rec - img) ** 2))
             return round(float(10 * np.log10(1.0 / mse)), 1) if mse > 0 else float("inf")
@@ -111,7 +112,7 @@ def _reconstruction(models, x0, x) -> dict:
 def shield(data: bytes, *, strength: str = "standard", faces_only: bool = False, steps: int = 30,
            eot: bool = True, work_size: int = WORK_SIZE, surrogates: tuple[str, ...] | None = None,
            check: bool = False, threads: int | None = None, seed: int = 0,
-           progress: Callable[[int, int], None] | None = None) -> Shielded:
+           progress: Callable[[int, int], None] | None = None, device: str | None = None) -> Shielded:
     """Add a protective perturbation to an image. Same format, size and orientation out."""
     import cv2
     import torch
@@ -124,7 +125,7 @@ def shield(data: bytes, *, strength: str = "standard", faces_only: bool = False,
         raise ValueError("steps must be between 1 and 500")
     if threads:
         torch.set_num_threads(threads)
-    models = surrogate.load(surrogates or surrogate.DEFAULT)
+    models = surrogate.load(surrogates or surrogate.DEFAULT, device=device)
     t0 = time.perf_counter()
     r, view = display_rgb8(data, "Shield protects images; this file is not one")
     h, w = view.shape[:2]

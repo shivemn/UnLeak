@@ -63,13 +63,13 @@ def _transform(x: torch.Tensor, rng: np.random.Generator) -> torch.Tensor:
         x = jpeg.jpeg(F.interpolate(small, size=(h, w), mode="bilinear", align_corners=False),
                       int(rng.integers(60, 91)))
     gen = torch.Generator().manual_seed(int(rng.integers(0, 2**31)))
-    return (x + torch.randn(x.shape, generator=gen) * (1.0 / 255)).clamp(0, 1)
+    return (x + torch.randn(x.shape, generator=gen).to(x.device) * (1.0 / 255)).clamp(0, 1)
 
 
 def targets(models: list[Surrogate], h: int, w: int) -> list[torch.Tensor]:
     pattern = target_pattern(h, w)
     with torch.no_grad():
-        return [m.encode(pattern) for m in models]
+        return [m.encode(pattern.to(m.device)) for m in models]
 
 
 def distance(models: list[Surrogate], x: torch.Tensor, goal: list[torch.Tensor]) -> list[float]:
@@ -83,10 +83,12 @@ def run(x0: torch.Tensor, budget: torch.Tensor, models: list[Surrogate], cfg: At
     """x0: (1, 3, H, W) in 0..1, H and W multiples of 8; budget: (1, 1, H, W).
     Returns the perturbation delta, with |delta| <= budget everywhere."""
     rng = np.random.default_rng(cfg.seed)
+    device = models[0].device  # the ensemble runs where its first encoder lives
+    x0, budget = x0.to(device), budget.to(device)
     goal = targets(models, *x0.shape[-2:])
     start = [max(d, 1e-12) for d in distance(models, x0, goal)]
     gen = torch.Generator().manual_seed(cfg.seed)
-    delta = (torch.rand(x0.shape, generator=gen) * 2 - 1) * budget * 0.5
+    delta = (torch.rand(x0.shape, generator=gen).to(device) * 2 - 1) * budget * 0.5
     for i in range(cfg.steps):
         delta.requires_grad_(True)
         x = (x0 + delta).clamp(0, 1)
@@ -103,4 +105,4 @@ def run(x0: torch.Tensor, budget: torch.Tensor, models: list[Surrogate], cfg: At
             delta = (x0 + delta).clamp(0, 1) - x0
         if progress:
             progress(i + 1, cfg.steps)
-    return delta.detach()
+    return delta.detach().cpu()

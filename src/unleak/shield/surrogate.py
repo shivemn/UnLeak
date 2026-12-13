@@ -13,6 +13,7 @@ Needs the ``shield`` extra (PyTorch, diffusers). Weights are fetched once by
 from __future__ import annotations
 
 import json
+import os
 from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -57,8 +58,19 @@ class Surrogate:
     """One differentiable encoder (and its decoder, for the reconstruction check)."""
 
     name: str
-    encode: Callable  # (B, 3, H, W) in 0..1 -> latent (B, C, H/8, W/8)
+    encode: Callable  # (B, 3, H, W) in 0..1 -> latent (B, C, H/8, W/8), on ``device``
     decode: Callable | None = None  # latent -> (B, 3, H, W) in 0..1
+    device: str = "cpu"
+
+
+def default_device() -> str:
+    """UNLEAK_SHIELD_DEVICE if set, else a GPU when there is one (much faster), else the CPU."""
+    chosen = os.environ.get("UNLEAK_SHIELD_DEVICE")
+    if chosen:
+        return chosen
+    import torch
+
+    return "cuda" if torch.cuda.is_available() else "cpu"
 
 
 def available() -> bool:
@@ -70,22 +82,22 @@ def available() -> bool:
     return True
 
 
-def from_vae(name: str, vae) -> Surrogate:
-    """Wrap a diffusers AutoencoderKL (frozen, eval mode)."""
-    vae.eval()
+def from_vae(name: str, vae, device: str = "cpu") -> Surrogate:
+    """Wrap a diffusers AutoencoderKL (frozen, eval mode) on ``device``."""
+    vae.eval().to(device)
     for p in vae.parameters():
         p.requires_grad_(False)
 
     def encode(x):
-        return vae.encode(x * 2 - 1).latent_dist.mean
+        return vae.encode(x.to(device) * 2 - 1).latent_dist.mean
 
     def decode(z):
-        return (vae.decode(z).sample.clamp(-1, 1) + 1) / 2
+        return (vae.decode(z.to(device)).sample.clamp(-1, 1) + 1) / 2
 
-    return Surrogate(name, encode, decode)
+    return Surrogate(name, encode, decode, device)
 
 
-def _load(name: str, download: bool) -> Surrogate:
+def _load(name: str, download: bool, device: str = "cpu") -> Surrogate:
     from diffusers import AutoencoderKL
 
     path = ensure(f"shield-{name}", download=download, spec=SURROGATES[name])
@@ -94,7 +106,7 @@ def _load(name: str, download: bool) -> Surrogate:
         config.write_text(json.dumps(VAE_CONFIG))
     # from_pretrained converts the older attention key names some VAE files use.
     vae = AutoencoderKL.from_pretrained(str(path.parent), local_files_only=True, low_cpu_mem_usage=False)
-    return from_vae(name, vae)
+    return from_vae(name, vae, device)
 
 
 _override: list[Surrogate] | None = None
@@ -111,7 +123,7 @@ def use(models: list[Surrogate]):
         _override = before
 
 
-def load(names: tuple[str, ...] = DEFAULT, download: bool = True) -> list[Surrogate]:
+def load(names: tuple[str, ...] = DEFAULT, download: bool = True, device: str | None = None) -> list[Surrogate]:
     if _override is not None:
         return _override
     if not available():
@@ -119,7 +131,8 @@ def load(names: tuple[str, ...] = DEFAULT, download: bool = True) -> list[Surrog
     unknown = [n for n in names if n not in SURROGATES]
     if unknown:
         raise ValueError(f"unknown surrogate(s): {', '.join(unknown)}")
-    return [get(f"shield-{n}", lambda n=n: _load(n, download)) for n in names]
+    device = device or default_device()
+    return [get(f"shield-{n}-{device}", lambda n=n: _load(n, download, device)) for n in names]
 
 
 def fetch(names: tuple[str, ...] = tuple(SURROGATES)) -> dict[str, str]:
