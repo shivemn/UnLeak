@@ -194,3 +194,22 @@ def test_isolated_stage_with_encrypted_scratch(settings, monkeypatch, tmp_path):
     raw = (Path(settings.scratch_root) / job_id / "output.bin").read_bytes()
     assert raw.startswith(b"ULK1") and b"%PDF" not in raw
     assert scratch.read(job_id, "output.bin").startswith(b"%PDF")
+
+
+def test_an_image_job_fits_the_default_sandbox_limits(tmp_path, monkeypatch):
+    """Runs the real isolated child with the default memory limit: ONNX Runtime needs far
+    more address space than memory, and too low a limit fails every image job."""
+    pytest.importorskip("rapidocr_onnxruntime")
+    import corpus_images
+
+    settings = Settings(database_url=f"sqlite:///{tmp_path}/jobs.db", scratch_root=str(tmp_path / "scratch"),
+                        token_key="k", rate_salt="s")
+    monkeypatch.setenv("UNLEAK_SCRATCH_ROOT", settings.scratch_root)
+    queue = StreamQueue(fakeredis.FakeRedis())
+    service = JobService(settings, JobStore(settings.database_url), Scratch(settings.scratch_root), queue)
+    job_id = service.submit(corpus_images.jpeg_photo().data, JobOptions())
+    for _ in range(3):
+        for d in queue.consume("w", count=5, block_ms=10):
+            process(service, queue, d, isolate=True, settings=settings)
+    job = service.store.get(job_id)
+    assert job.state == "ready", job.error or "a stage failed in the child (see its log)"

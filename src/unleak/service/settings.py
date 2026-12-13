@@ -35,7 +35,10 @@ class Settings:
     # How workers isolate each stage: "process" (a child with resource limits) or "nsjail"
     # (also no network, a read-only system, only the job's own folder visible).
     sandbox: str = field(default_factory=lambda: _env("SANDBOX", "process"))
-    sandbox_memory_mb: int = field(default_factory=lambda: int(_env("SANDBOX_MEMORY_MB", "1536")))
+    # Memory limits below are on address space (RLIMIT_AS), which runs well above the memory
+    # actually used: ONNX Runtime and PyTorch reserve space for every thread. Measured: images
+    # need 4 GB of address space for about 0.8 GB in use; video with speech 6 GB for about 1.8 GB.
+    sandbox_memory_mb: int = field(default_factory=lambda: int(_env("SANDBOX_MEMORY_MB", "4096")))
     sandbox_cpu_s: int = field(default_factory=lambda: int(_env("SANDBOX_CPU_S", "120")))
     # Trace master secret (hex, 32+ bytes) and retired ones, comma-separated. Without
     # one, the service makes a temporary key and marks stop decoding after a restart.
@@ -52,6 +55,6 @@ class Settings:
     # Video and audio jobs. Video reads every frame: about 3 s per second of 1080p30 on
     # 4 vCPUs, all stages together; the defaults fit the 10-minute cap
     # (UNLEAK_VIDEO_MAX_SECONDS). The speech model needs about 1.5 GB of memory.
-    video_memory_mb: int = field(default_factory=lambda: int(_env("VIDEO_MEMORY_MB", "4096")))
+    video_memory_mb: int = field(default_factory=lambda: int(_env("VIDEO_MEMORY_MB", "8192")))
     video_cpu_s: int = field(default_factory=lambda: int(_env("VIDEO_CPU_S", "3600")))
     video_threads: int = field(default_factory=lambda: int(_env("VIDEO_THREADS", "2")))
