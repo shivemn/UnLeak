@@ -163,7 +163,7 @@ RECOGNISERS: tuple[Recogniser, ...] = (
         pattern=re.compile(_B + r"\d{4,8}" + _E),
         base=0.2,
         strict=False,
-        context=("otp", "one time", "one-time", "verification code", "passcode", "code is",
+        context=("otp", "one time", "one-time", "1 time", "1-time", "verification code", "passcode", "code is",
                  "your code", "security code"),
         context_boost=0.55,
     ),
