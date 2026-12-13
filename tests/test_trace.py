@@ -154,12 +154,14 @@ def test_png16_and_orientation_kept():
     assert spread.decode(upright, RING.current.spread_key, RING.current.mac_key).found
 
 
-def test_documents_are_refused():
-    from corpus import clean_pdf
+def test_files_it_cannot_mark_are_refused():
+    from corpus import text_sample
     from unleak.core.sniff import UnsupportedFile
 
     with pytest.raises(UnsupportedFile):
-        core.mark(clean_pdf().data, RING, recipient="x")
+        core.mark(text_sample().data, RING, recipient="x")
+    with pytest.raises(UnsupportedFile):
+        core.read(text_sample().data, RING)
 
 
 # ---- receipts --------------------------------------------------------------------

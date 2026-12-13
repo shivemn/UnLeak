@@ -31,6 +31,15 @@ def _loc_key(loc) -> tuple:
     return (loc.part, loc.start, loc.end, loc.box)
 
 
+def _traceable(data: bytes) -> bool:
+    from unleak.trace.core import traceable
+
+    try:
+        return traceable(sniff(data))
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def _is_image(data: bytes) -> bool:
     try:
         return sniff(data).value in IMAGE_KINDS
@@ -139,7 +148,7 @@ def shield(w: Work) -> dict:
 
 
 def _finish(w: Work, output: bytes, options: JobOptions) -> None:
-    if options.trace_to and _is_image(output):
+    if options.trace_to and _traceable(output):
         from unleak.trace.keys import load_keyring
 
         output, rec, _ = pipeline.trace_output(output, options, w.keyring or load_keyring())

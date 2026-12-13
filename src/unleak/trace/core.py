@@ -11,11 +11,14 @@ import numpy as np
 from unleak.core.contracts import IMAGE_KINDS, FileKind
 from unleak.core.sniff import UnsupportedFile, sniff
 from unleak.formats.image.rewrite import add_delta, display_rgb8, write_like
-from unleak.trace import payload, receipt, spread, trustmark_layer
+from unleak.trace import document, payload, receipt, spread, trustmark_layer
 from unleak.trace.keys import Keyring
 
 MEDIA = {FileKind.JPEG: "image/jpeg", FileKind.PNG: "image/png", FileKind.WEBP: "image/webp",
-         FileKind.TIFF: "image/tiff"}
+         FileKind.TIFF: "image/tiff", FileKind.PDF: "application/pdf",
+         FileKind.DOCX: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+         FileKind.XLSX: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+         FileKind.PPTX: "application/vnd.openxmlformats-officedocument.presentationml.presentation"}
 
 
 class TraceError(RuntimeError):
@@ -49,23 +52,17 @@ class Marked:
     data: bytes
     mark_id: int
     receipt: dict
-    psnr_db: float
+    psnr_db: float | None  # None: nothing visible changed (an Office file without pictures)
     layers: list[str]
 
 
-def mark(data: bytes, keyring: Keyring, *, recipient: str | None = None, purpose: str = "",
-         label_sha256: str | None = None, use_trustmark: bool | None = None) -> Marked:
-    """Embed a fresh mark. Pass ``recipient`` (the receipt then carries the label in
-    plain text) or only ``label_sha256`` (the names never reach this process)."""
-    if not recipient and not label_sha256:
-        raise ValueError("a recipient or a label hash is required")
-    keys = keyring.current
-    r, view = display_rgb8(data, "Trace marks images; this file is not one")
-    mark_id = payload.new_mark_id()
-    layers = []
+def traceable(kind: FileKind) -> bool:
+    return kind.value in IMAGE_KINDS or kind is FileKind.PDF or kind in document.OFFICE
 
-    if use_trustmark is None:
-        use_trustmark = trustmark_layer.available()
+
+def _mark_image(data: bytes, keys, mark_id: int, use_trustmark: bool) -> tuple[bytes, float, list[str]]:
+    r, view = display_rgb8(data, "Trace marks images; this file is not one")
+    layers = []
     if use_trustmark:
         # TrustMark's own colour residual, kept as is.
         delta_tm = trustmark_layer.embed(view, mark_id).astype(np.float32) - view.astype(np.float32)
@@ -89,6 +86,64 @@ def mark(data: bytes, keyring: Keyring, *, recipient: str | None = None, purpose
     sample = np.broadcast_to(delta, (*delta.shape[:2], 3))[::step, ::step]
     mse = float(np.mean(sample.astype(np.float32) ** 2))
     psnr = 10 * np.log10(255.0 ** 2 / mse) if mse > 0 else float("inf")
+    return out, round(psnr, 1), layers
+
+
+def _mark_pdf(data: bytes, keys, mark_id: int) -> tuple[bytes, float, list[str]]:
+    try:
+        out = document.mark_pdf(data, keys, mark_id, payload.encode(mark_id, keys.mac_key))
+    except ValueError as exc:
+        raise TraceError(str(exc)) from exc
+    page = document.pdf_pages(out, 1)
+    got = spread.decode(page[0], keys.spread_key, keys.mac_key) if page else None
+    found = document.read_token(document.pdf_token(out) or b"", _OneKey(keys))
+    if got is None or not got.found or got.mark_id != mark_id or not found or found[0] != mark_id:
+        raise TraceError("the mark could not be read back from the output")
+    return out, round(float(document.page_psnr(data, out)), 1), ["page", "file"]
+
+
+def _mark_office(data: bytes, keys, mark_id: int, use_trustmark: bool) -> tuple[bytes, float | None, list[str]]:
+    def picture(raw: bytes) -> bytes | None:
+        try:
+            return _mark_image(raw, keys, mark_id, use_trustmark)[0]
+        except (TraceError, UnsupportedFile, ValueError):
+            return None  # too small or unusual to carry a mark: left as it was
+
+    out, pictures = document.mark_office(data, keys, mark_id, picture)
+    found = document.read_token(document.office_token(out) or b"", _OneKey(keys))
+    if not found or found[0] != mark_id:
+        raise TraceError("the mark could not be read back from the output")
+    return out, None, (["pictures"] if pictures else []) + ["file"]
+
+
+class _OneKey:
+    def __init__(self, keys):
+        self.keys = keys
+
+    def all(self):
+        return (self.keys,)
+
+
+def mark(data: bytes, keyring: Keyring, *, recipient: str | None = None, purpose: str = "",
+         label_sha256: str | None = None, use_trustmark: bool | None = None) -> Marked:
+    """Embed a fresh mark in an image, a PDF or an Office file. Pass ``recipient`` (the
+    receipt then carries the label in plain text) or only ``label_sha256`` (the names
+    never reach this process)."""
+    if not recipient and not label_sha256:
+        raise ValueError("a recipient or a label hash is required")
+    kind = sniff(data)
+    if not traceable(kind):
+        raise UnsupportedFile("Trace marks images, PDFs and Word, Excel and PowerPoint files")
+    keys = keyring.current
+    mark_id = payload.new_mark_id()
+    if use_trustmark is None:
+        use_trustmark = trustmark_layer.available()
+    if kind is FileKind.PDF:
+        out, psnr, layers = _mark_pdf(data, keys, mark_id)
+    elif kind in document.OFFICE:
+        out, psnr, layers = _mark_office(data, keys, mark_id, use_trustmark)
+    else:
+        out, psnr, layers = _mark_image(data, keys, mark_id, use_trustmark)
 
     label = receipt.make_label(recipient, purpose) if recipient else None
     digest = receipt.label_digest(label) if label else label_sha256
@@ -96,7 +151,7 @@ def mark(data: bytes, keyring: Keyring, *, recipient: str | None = None, purpose
     rec = receipt.issue(keys, mark_id=mark_id, file_sha256=sha256(out), source_sha256=sha256(data),
                         label_sha256=digest, media_type=MEDIA.get(out_kind, "application/octet-stream"),
                         layers=layers, label=label)
-    return Marked(out, mark_id, rec, round(psnr, 1), layers)
+    return Marked(out, mark_id, rec, psnr, layers)
 
 
 @dataclass
@@ -116,10 +171,47 @@ class TraceResult:
 
 
 def read(data: bytes, keyring: Keyring, use_trustmark: bool | None = None) -> TraceResult:
-    if sniff(data).value not in IMAGE_KINDS:
-        raise UnsupportedFile("Trace reads images; this file is not one")
-    view = _quick_view(data)
+    kind = sniff(data)
+    if not traceable(kind):
+        raise UnsupportedFile("Trace reads images, PDFs and Word, Excel and PowerPoint files")
+    if kind is FileKind.PDF or kind in document.OFFICE:
+        return _read_document(data, kind, keyring, use_trustmark)
+    return _read_view(_quick_view(data), keyring, TraceResult(False, file_sha256=sha256(data)), use_trustmark)
+
+
+def _read_document(data: bytes, kind: FileKind, keyring: Keyring, use_trustmark: bool | None) -> TraceResult:
+    """The file layer, then the pictures: each page of a PDF as shown, or each picture
+    inside an Office file."""
     result = TraceResult(False, file_sha256=sha256(data))
+    raw = document.pdf_token(data) if kind is FileKind.PDF else document.office_token(data)
+    found = document.read_token(raw or b"", keyring)
+    result.layers["file"] = {"found": found is not None}
+    if kind is FileKind.PDF:
+        views = [("page", v) for v in document.pdf_pages(data)]
+    else:
+        views = [("picture", _quick_view(raw_pic)) for _, raw_pic in document.office_pictures(data)]
+    for where, view in views:
+        seen = _read_view(view, keyring, TraceResult(False), use_trustmark)
+        if seen.found:
+            result.layers[where] = {"found": True, **seen.layers}
+            if seen.authenticated or not result.found:
+                result.found, result.mark_id, result.authenticated = True, seen.mark_id, seen.authenticated
+                result.confidence, result.key_id = seen.confidence, seen.key_id
+            break
+    else:
+        if views:
+            result.layers[views[0][0]] = {"found": False}
+    if found is not None:
+        mark_id, keys = found
+        if result.found and result.mark_id != f"{mark_id:016x}":
+            result.layers["file"]["conflict"] = True  # two different marks: the picture layer wins
+        elif not result.found:
+            result.found, result.authenticated, result.mark_id = True, True, f"{mark_id:016x}"
+            result.confidence, result.key_id = 1.0, keys.key_id
+    return result
+
+
+def _read_view(view: np.ndarray, keyring: Keyring, result: TraceResult, use_trustmark: bool | None) -> TraceResult:
     # As shown first; then turned or mirrored, in case someone rotated the copy.
     views = [("upright", view), ("rotated 90", np.rot90(view, -1)), ("rotated 180", view[::-1, ::-1]),
              ("rotated 270", np.rot90(view, 1)), ("mirrored", view[:, ::-1])]

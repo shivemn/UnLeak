@@ -27,7 +27,7 @@ from fastapi.responses import JSONResponse, PlainTextResponse, Response
 from pydantic import BaseModel
 
 from unleak import pipeline
-from unleak.core.contracts import IMAGE_KINDS, FileKind, ImageMode, JobMode, JobOptions
+from unleak.core.contracts import FileKind, ImageMode, JobMode, JobOptions
 from unleak.core.sniff import UnsupportedFile, sniff
 from unleak.service.app_state import build_service
 from unleak.service.jobs import JobError, JobService, kind_is_image, kind_is_media
@@ -151,7 +151,7 @@ def create_app(settings: Settings | None = None, service: JobService | None = No
         try:
             if options.trace_to:
                 result = pipeline.remove(data, options.model_copy(update={"trace_to": None}))
-                if sniff(result.output).value in IMAGE_KINDS:
+                if trace_core.traceable(sniff(result.output)):
                     out, rec, note = pipeline.trace_output(result.output, options, service.keyring)
                     result.output, result.receipt = out, rec
             else:
@@ -316,7 +316,7 @@ def create_app(settings: Settings | None = None, service: JobService | None = No
     @app.post("/v1/trace/mark")
     async def trace_mark(file: UploadFile = File(...), recipient: str | None = Form(None),
                          purpose: str = Form(""), label_sha256: str | None = Form(None)):
-        """Mark an image for one recipient. Send ``recipient`` (and ``purpose``), or only
+        """Mark an image, PDF or Office file for one recipient. Send ``recipient`` (and ``purpose``), or only
         ``label_sha256`` to keep the names on your device. Nothing is stored."""
         if not recipient and not (label_sha256 and len(label_sha256) == 64):
             raise HTTPException(422, "recipient or a 64-character label_sha256 is required")
@@ -334,7 +334,7 @@ def create_app(settings: Settings | None = None, service: JobService | None = No
             "Content-Disposition": f'attachment; filename="marked.{EXT[kind]}"',
             "X-Unleak-Receipt": _b64json(marked.receipt),
             "X-Unleak-Mark-Id": f"{marked.mark_id:016x}",
-            "X-Unleak-Psnr": str(marked.psnr_db),
+            "X-Unleak-Psnr": str(marked.psnr_db) if marked.psnr_db is not None else "",
         })
 
     def _receipts(raw: list[str] | None) -> list[dict]:

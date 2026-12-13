@@ -205,14 +205,17 @@ def remove(data: bytes, options: JobOptions | None = None, plan: Plan | None = N
 
 
 def trace_output(output: bytes, options: JobOptions, keyring=None) -> tuple[bytes, dict, str]:
-    """Mark a redacted image for its recipient (after Verify: the mark adds no data)."""
+    """Mark a redacted image, PDF or Office file for its recipient (after Verify: the mark
+    adds no data)."""
     from unleak.trace import core
     from unleak.trace.keys import load_keyring
 
     marked = core.mark(output, keyring or load_keyring(), recipient=options.trace_to,
                        purpose=options.trace_purpose or "")
+    change = ("nothing visible changed" if marked.psnr_db is None
+              else f"every pixel changed slightly, {marked.psnr_db} dB PSNR")
     note = (f"Trace mark {marked.mark_id:016x} added ({', '.join(marked.layers)} layer"
-            f"{'s' if len(marked.layers) > 1 else ''}); every pixel changed slightly, {marked.psnr_db} dB PSNR")
+            f"{'s' if len(marked.layers) > 1 else ''}); {change}")
     return marked.data, marked.receipt, note
 
 

@@ -101,8 +101,10 @@ def redact(
         except (ModelUnavailable, ValueError) as exc:
             _fail(str(exc))
     if trace_to:
-        if out_kind.value not in IMAGE_KINDS:
-            _fail("--trace-to marks images only")
+        from unleak.trace.core import traceable
+
+        if not traceable(out_kind):
+            _fail("--trace-to marks images, PDFs and Word, Excel and PowerPoint files")
         out, rec, note = pipeline.trace_output(out, options.model_copy(
             update={"trace_to": trace_to, "trace_purpose": trace_purpose}))
         receipt_path = target.with_name(f"{target.stem}.receipt.json")
@@ -269,7 +271,7 @@ def trace_mark(
     purpose: str = typer.Option("", help="Why they receive it."),
     output: Path = typer.Option(None, "-o", "--output"),
 ):
-    """Mark an image for one recipient and write a signed receipt beside it."""
+    """Mark an image, PDF or Office file for one recipient and write a signed receipt beside it."""
     from unleak.trace import core
     from unleak.trace.keys import load_keyring
 
@@ -284,7 +286,9 @@ def trace_mark(
     target.write_bytes(marked.data)
     receipt_path = target.with_name(f"{target.stem}.receipt.json")
     receipt_path.write_text(json.dumps(marked.receipt, indent=2))
-    typer.secho(f"Marked {marked.mark_id:016x} for {to} -> {target} ({marked.psnr_db} dB)", fg=typer.colors.GREEN)
+    change = f"{marked.psnr_db} dB" if marked.psnr_db is not None else "nothing visible changed"
+    typer.secho(f"Marked {marked.mark_id:016x} for {to} -> {target} ({', '.join(marked.layers)}; {change})",
+                fg=typer.colors.GREEN)
     typer.echo(f"  receipt: {receipt_path}  (keep it private: it links the mark to {to})")
 
 

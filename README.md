@@ -145,8 +145,8 @@ redaction deletes the image pixels under them, whatever the image's encoding
 
 ### Trace: know who leaked a copy
 
-When you have to share an ID or a photo, Trace adds an invisible mark for that
-one recipient and gives you a signed receipt. If the copy turns up somewhere it
+When you have to share an ID, a photo or a document, Trace adds an invisible mark
+for that one recipient and gives you a signed receipt. If the copy turns up somewhere it
 should not, Unleak reads the mark and your receipt says whose copy it was.
 
 - **Nothing is stored.** The service issues a random 64-bit mark ID, embeds it,
@@ -166,6 +166,13 @@ should not, Unleak reads the mark and your receipt says whose copy it was.
   manifest, plus a ready grievance under India's IT Rules (platforms must act on
   intimate-image complaints within 2 hours) and StopNCII guidance. The suspect
   image is left out unless you ask for a preview.
+- **PDFs.** The same keyed tile, laid over every page as a faint see-through
+  pattern (about 1% darker, 43 dB on a typed page), so a screenshot, a photo of
+  part of a page or a copy printed to PDF still names the recipient; the text
+  itself is untouched. The mark ID and a 64-bit keyed check value also go into the
+  PDF's permanent document ID, which survives forwarding and re-saving.
+- **Word, Excel and PowerPoint.** Every picture inside gets the image mark, and the
+  file carries the same keyed token as a `DocumentId` property.
 
 ### Shield: make a photo resist AI editing
 
@@ -229,6 +236,7 @@ unleak shield me.jpg --faces-only --strength strong --check
 unleak redact holiday.jpg --shield       # redact, then shield what is left
 
 unleak trace mark aadhaar.jpg --to "HDFC Bank" --purpose "KYC"   # + .receipt.json
+unleak redact lease.pdf --trace-to "Landlord" --trace-purpose "rental"   # PDFs and Office files too
 unleak redact aadhaar.jpg --mode id_copy --stamp "HDFC Bank KYC" --trace-to "HDFC Bank"
 unleak trace read found-online.jpg --receipt ./receipts/          # whose copy is it?
 unleak trace evidence found-online.jpg --receipt ./receipts/ --platform Instagram
@@ -309,7 +317,7 @@ client -> Caddy (TLS, size limits, no access logs)
 | DELETE | `/v1/jobs/{id}` | Destroy now |
 | POST | `/v1/verify` | Check a file redacted elsewhere |
 | POST | `/v1/shield` | Protect a photo against AI editing (`strength`, `faces_only`); returns a job |
-| POST | `/v1/trace/mark` | Mark an image for a recipient; receipt in `X-Unleak-Receipt` |
+| POST | `/v1/trace/mark` | Mark an image, PDF or Office file for a recipient; receipt in `X-Unleak-Receipt` |
 | POST | `/v1/trace/decode` | Read a suspect copy's mark; match it against receipts |
 | POST | `/v1/trace/evidence` | Evidence report (PDF) with takedown templates |
 | GET | `/v1/trace/public-key` | Receipt-signing key fingerprint and public key |
@@ -400,8 +408,14 @@ repository.
 - Trace: the TrustMark layer is integrated but untested here (it needs PyTorch
   and Adobe's model host); so is the keyed layer's resistance to TrustMark's
   remover. Install `unleak[trustmark]` and run `scripts/trace_robustness.py`.
-- Trace marks images only, not PDFs or Office files. Arbitrary-angle rotation
-  and heavy perspective changes (a photo of a screen) break the keyed layer.
+- Trace: arbitrary-angle rotation and heavy perspective changes (a photo of a
+  screen or of a printed page held at an angle) break the keyed layer. Paper
+  printouts are untested.
+- Trace in documents: text copied out of a PDF or an Office file carries no mark.
+  The PDF page pattern is one drawn object, which someone who knows it is there can
+  delete in a PDF editor, and the file tokens (PDF document ID, Office property)
+  can be stripped; a Word, Excel or PowerPoint file without pictures has only its
+  property. Trace stops a casual leaker, not a determined one.
 - The evidence report's C2PA manifest is signed with Unleak's own certificate, so
   C2PA validators show it as untrusted until it is issued by a CA on the C2PA
   trust list. The signature and hashes still verify.
