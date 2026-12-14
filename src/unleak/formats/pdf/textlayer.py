@@ -20,13 +20,18 @@ class PageText:
     boxes: list[Box | None]  # one per character of ``text``; None for line breaks
     lines: list[int]  # line index per character, for splitting multi-line matches
 
-    def boxes_for(self, start: int, end: int) -> list[Box]:
-        """One box per line covered by text[start:end]."""
+    def boxes_for(self, start: int, end: int, whole_lines: bool = False) -> list[Box]:
+        """One box per line covered by text[start:end]; with ``whole_lines``, each box spans
+        its whole line, so its width says nothing about the length of the text."""
         by_line: dict[int, list[Box]] = {}
         for i in range(start, end):
             box = self.boxes[i]
             if box is not None:
                 by_line.setdefault(self.lines[i], []).append(box)
+        if whole_lines:
+            for i, box in enumerate(self.boxes):
+                if box is not None and self.lines[i] in by_line:
+                    by_line[self.lines[i]].append(box)
         out = []
         for line in sorted(by_line):
             bs = by_line[line]

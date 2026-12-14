@@ -479,7 +479,10 @@ repository.
   Review mode shows what was found first. A long scan can outrun a job stage's
   CPU limit (120 s, roughly 50 pages); raise `UNLEAK_SANDBOX_CPU_S` for more.
 - PDFs: the width of a redaction box can hint at the length of what was removed.
-  Unleak reports this as a low-severity finding; it does not re-typeset lines.
+  Unleak reports this as a low-severity finding. `--hide-length` (API:
+  `hide_length=true`) covers the whole line of each redaction instead, at the cost
+  of the rest of that line; Unleak does not re-typeset lines. On scanned pages the
+  boxes still fit the value.
 - Pictures in Office files: JPEG, PNG, WebP and TIFF are read like photos, GIFs too
   (animated GIFs are reported as not checked). EMF, WMF and SVG drawings have their
   text read and redacted in place, and an SVG's embedded pictures are read; a

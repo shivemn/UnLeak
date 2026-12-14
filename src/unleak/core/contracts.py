@@ -268,6 +268,9 @@ class JobOptions(_Model):
     shield_only: bool = False
     # Video: remove the audio track (it is otherwise copied unchanged).
     drop_audio: bool = False
+    # PDFs: cover the whole line of every text redaction, so the box's width does not reveal
+    # how long the hidden value was (the rest of that line goes too).
+    hide_length: bool = False
 
 
 class TaskMessage(_Model):

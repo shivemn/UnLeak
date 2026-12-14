@@ -50,7 +50,7 @@ class PdfAdapter:
                 for det in detect_text(pt.text, part_name(pt.number), options.entities,
                                        use_ner=options.use_ner):
                     secrets.append(pt.text[det.location.start : det.location.end])
-                    for box in pt.boxes_for(det.location.start, det.location.end):
+                    for box in pt.boxes_for(det.location.start, det.location.end, options.hide_length):
                         hit = det.model_copy(update={"location": det.location.model_copy(update={"box": box})})
                         detections.append(hit)
                         text_hits.append(hit)

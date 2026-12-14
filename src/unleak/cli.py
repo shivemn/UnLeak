@@ -53,13 +53,16 @@ def redact(
     trace_purpose: str = typer.Option("", help="Purpose recorded in the Trace receipt."),
     shield: bool = typer.Option(False, help="Images: also protect the result against AI editing (slow)."),
     drop_audio: bool = typer.Option(False, help="Videos: remove the audio track (otherwise copied unchanged)."),
+    hide_length: bool = typer.Option(False, help="PDFs: cover the whole line of each redaction, so its "
+                                                 "width does not reveal the hidden value's length."),
     shield_strength: str = typer.Option("standard", help="Shield strength: light, standard or strong."),
     as_json: bool = typer.Option(False, "--json", help="Print a JSON summary."),
 ):
     """Redact personal data from FILE and verify the result."""
     data = _read(file)
     options = JobOptions(entities=tuple(only) if only else None, partial_aadhaar=partial_aadhaar, use_ner=names,
-                         image_mode=image_mode, stamp=stamp, blur_faces=blur_faces, drop_audio=drop_audio)
+                         image_mode=image_mode, stamp=stamp, blur_faces=blur_faces, drop_audio=drop_audio,
+                         hide_length=hide_length)
     try:
         outcome = pipeline.detect(data, options)
     except (ValueError, LookupError) as exc:  # unsupported, unreadable or too long

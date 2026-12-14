@@ -93,3 +93,28 @@ def test_text_after_a_redaction_stays_where_it_was():
     assert b"ABCPE1234F" not in result.output
     assert abs(where(result.output, "in") - where(data, "in")) < 0.5
     assert abs(where(result.output, "March.") - where(data, "March.")) < 0.5
+
+
+def test_hide_length_covers_the_whole_line():
+    import pymupdf
+
+    from unleak import pipeline
+    from unleak.core.contracts import JobOptions
+
+    doc = pymupdf.open()
+    page = doc.new_page()
+    page.insert_text((72, 100), "The deposit was paid by ABCPE1234F in March.", fontsize=11)
+    page.insert_text((72, 130), "Keys are returned on the last day.", fontsize=11)
+    data = doc.tobytes()
+
+    plain = pipeline.remove(data)
+    hidden = pipeline.remove(data, JobOptions(hide_length=True))
+    def widest(r):
+        return max(d.location.box.width for d in r.detections)
+
+    assert widest(hidden) > 3 * widest(plain)  # the line, not the value
+    with pymupdf.open(stream=hidden.output, filetype="pdf") as out:
+        text = out[0].get_text()
+    assert "ABCPE1234F" not in text and "deposit" not in text  # the whole line went
+    assert "Keys are returned on the last day." in text  # the next line did not
+    assert hidden.verify.clean

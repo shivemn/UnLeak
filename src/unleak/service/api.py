@@ -142,8 +142,9 @@ def create_app(settings: Settings | None = None, service: JobService | None = No
     async def quick(file: UploadFile = File(...), image_mode: ImageMode = Form(ImageMode.AUTO),
                     blur_faces: bool = Form(False), partial_aadhaar: bool = Form(False),
                     stamp: str | None = Form(None), trace_to: str | None = Form(None),
-                    trace_purpose: str | None = Form(None)):
-        options = _options(JobMode.AUTO, image_mode, blur_faces, partial_aadhaar, stamp, trace_to, trace_purpose)
+                    trace_purpose: str | None = Form(None), hide_length: bool = Form(False)):
+        options = _options(JobMode.AUTO, image_mode, blur_faces, partial_aadhaar, stamp, trace_to, trace_purpose,
+                           hide_length=hide_length)
         data = await _read(file)
         if kind_is_media(data):
             raise HTTPException(422, "audio and video take a while: submit them with POST /v1/jobs")
@@ -183,10 +184,10 @@ def create_app(settings: Settings | None = None, service: JobService | None = No
                          trace_to: str | None = Form(None), trace_purpose: str | None = Form(None),
                          shield: bool = Form(False), shield_strength: str = Form("standard"),
                          shield_faces_only: bool = Form(False), drop_audio: bool = Form(False),
-                         names: bool = Form(False)):
+                         names: bool = Form(False), hide_length: bool = Form(False)):
         options = _options(mode, image_mode, blur_faces, partial_aadhaar, stamp, trace_to, trace_purpose,
                            shield=shield, shield_strength=shield_strength, shield_faces_only=shield_faces_only,
-                           drop_audio=drop_audio, use_ner=names)
+                           drop_audio=drop_audio, use_ner=names, hide_length=hide_length)
         data = await _read(file)
         if options.shield and not kind_is_image(data):
             raise HTTPException(415, "Shield protects images only")
