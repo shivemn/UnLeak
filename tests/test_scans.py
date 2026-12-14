@@ -77,6 +77,7 @@ def test_every_identifier_found_on_a_scan():
     ("bilevel", lambda: cs.scanned_pdf("png1")),
     ("jpeg2000", lambda: cs.scanned_pdf("jpx")),
     ("ccitt-g4", cs.ccitt_pdf),
+    ("jbig2", cs.jbig2_pdf),
 ])
 def test_scan_redacted_in_the_pixels(name, sample):
     s = sample()

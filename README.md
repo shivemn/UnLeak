@@ -476,8 +476,6 @@ repository.
   faint photocopies and stamps can be missed (signatures: see above).
   Review mode shows what was found first. A long scan can outrun a job stage's
   CPU limit (120 s, roughly 50 pages); raise `UNLEAK_SANDBOX_CPU_S` for more.
-- Scanned PDFs: JBIG2-compressed images are redacted by MuPDF like any other, but
-  no JBIG2 sample is in the test corpus.
 - PDFs: the width of a redaction box can hint at the length of what was removed.
   Unleak reports this as a low-severity finding; it does not re-typeset lines.
 - Pictures in Office files are scanned when they are JPEG, PNG, WebP or TIFF;

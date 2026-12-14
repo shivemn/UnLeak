@@ -96,6 +96,46 @@ def ccitt_pdf() -> Sample:
     return Sample(out.getvalue(), list(SECRETS))
 
 
+def jbig2_pdf() -> Sample:
+    """A bilevel scan stored as JBIG2, as Acrobat and many scanners write them. No JBIG2
+    encoder is at hand, so the page is coded with MMR (JBIG2's own CCITT Group 4 mode,
+    which every JBIG2 decoder must read) and wrapped in JBIG2 segments by hand."""
+    import struct
+
+    import pikepdf
+    import tifffile
+    from PIL import ImageOps
+
+    # JBIG2 stores ink as 1; Pillow's 1-bit TIFF stores white as 1, so code the inverse.
+    ink = ImageOps.invert(page_image().point(lambda v: 255 if v > 128 else 0)).convert("1")
+    buf = io.BytesIO()
+    ink.save(buf, "TIFF", compression="group4", strip_size=1 << 30)
+    with tifffile.TiffFile(io.BytesIO(buf.getvalue())) as tif:
+        p = tif.pages[0]
+        mmr = buf.getvalue()[p.dataoffsets[0]:p.dataoffsets[0] + p.databytecounts[0]]
+        w, h = p.imagewidth, p.imagelength
+
+    def segment(number: int, kind: int, data: bytes) -> bytes:
+        # number, flags (type), no referred-to segments, page 1, data length
+        return struct.pack(">IBBBI", number, kind, 0, 1, len(data)) + data
+
+    page_info = struct.pack(">IIIIBH", w, h, 200, 200, 0, 0)
+    region = struct.pack(">IIIIB", w, h, 0, 0, 0) + b"\x01" + mmr  # immediate lossless generic region, MMR
+    pdf = pikepdf.new()
+    image = pikepdf.Stream(pdf, segment(0, 48, page_info) + segment(1, 38, region))
+    image.Type, image.Subtype = pikepdf.Name.XObject, pikepdf.Name.Image
+    image.Width, image.Height, image.BitsPerComponent = w, h, 1
+    image.ColorSpace = pikepdf.Name.DeviceGray
+    image.Filter = pikepdf.Name.JBIG2Decode
+    content = pikepdf.Stream(pdf, f"q {A4[0]} 0 0 {A4[1]} 0 0 cm /Im0 Do Q".encode())
+    pdf.pages.append(pikepdf.Page(pikepdf.Dictionary(
+        Type=pikepdf.Name.Page, MediaBox=[0, 0, *A4], Contents=content,
+        Resources=pikepdf.Dictionary(XObject=pikepdf.Dictionary(Im0=image)))))
+    out = io.BytesIO()
+    pdf.save(out)
+    return Sample(out.getvalue(), list(SECRETS))
+
+
 def scanned_id_pdf() -> Sample:
     """A photocopied Aadhaar-style card on an A4 page: face, number and QR code."""
     doc = pymupdf.open()
