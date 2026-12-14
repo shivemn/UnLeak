@@ -89,9 +89,15 @@ def _mark_image(data: bytes, keys, mark_id: int, use_trustmark: bool) -> tuple[b
     return out, round(psnr, 1), layers
 
 
-def _mark_pdf(data: bytes, keys, mark_id: int) -> tuple[bytes, float, list[str]]:
+def _mark_pdf(data: bytes, keys, mark_id: int, use_trustmark: bool) -> tuple[bytes, float, list[str]]:
+    def picture(raw: bytes) -> bytes | None:
+        try:
+            return _mark_image(raw, keys, mark_id, use_trustmark)[0]
+        except (TraceError, UnsupportedFile, ValueError):
+            return None
+
     try:
-        out = document.mark_pdf(data, keys, mark_id, payload.encode(mark_id, keys.mac_key))
+        out, scans = document.mark_pdf(data, keys, mark_id, payload.encode(mark_id, keys.mac_key), picture)
     except ValueError as exc:
         raise TraceError(str(exc)) from exc
     page = document.pdf_pages(out, 1)
@@ -99,7 +105,7 @@ def _mark_pdf(data: bytes, keys, mark_id: int) -> tuple[bytes, float, list[str]]
     found = document.read_token(document.pdf_token(out) or b"", _OneKey(keys))
     if got is None or not got.found or got.mark_id != mark_id or not found or found[0] != mark_id:
         raise TraceError("the mark could not be read back from the output")
-    return out, round(float(document.page_psnr(data, out)), 1), ["page", "file"]
+    return out, round(float(document.page_psnr(data, out)), 1), (["scan"] if scans else []) + ["page", "file"]
 
 
 def _mark_office(data: bytes, keys, mark_id: int, use_trustmark: bool) -> tuple[bytes, float | None, list[str]]:
@@ -139,7 +145,7 @@ def mark(data: bytes, keyring: Keyring, *, recipient: str | None = None, purpose
     if use_trustmark is None:
         use_trustmark = trustmark_layer.available()
     if kind is FileKind.PDF:
-        out, psnr, layers = _mark_pdf(data, keys, mark_id)
+        out, psnr, layers = _mark_pdf(data, keys, mark_id, use_trustmark)
     elif kind in document.OFFICE:
         out, psnr, layers = _mark_office(data, keys, mark_id, use_trustmark)
     else:

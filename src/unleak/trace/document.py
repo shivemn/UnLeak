@@ -1,6 +1,8 @@
 """Trace for PDFs and Office files.
 
-PDF, two layers:
+PDF, up to three layers:
+  scan  On a scanned page with an 8-bit picture, the image mark in the picture's own
+        pixels, so removing the overlay below does not remove the mark.
   page  A faint keyed pattern laid over every page: the spread-spectrum tile used for
         images, as a see-through overlay that darkens the page by a level or two. It
         is read from the PDF itself and from screenshots or photos of a page (the
@@ -78,7 +80,30 @@ def _overlay_tile(spread_key: bytes, code: np.ndarray) -> bytes:
     return buf.getvalue()
 
 
-def mark_pdf(data: bytes, keys, mark_id: int, code: np.ndarray) -> bytes:
+def _mark_scans(doc, mark_picture) -> int:
+    """Mark the picture of every scanned page in its own pixels; returns how many."""
+    from unleak.formats.pdf import scan
+
+    marked = 0
+    for page in doc:
+        if not scan.is_scanned(page):
+            continue
+        images = page.get_images(full=True)
+        if not images:
+            continue
+        xref = max(images, key=lambda im: im[2] * im[3])[0]  # the largest picture: the scan itself
+        info = doc.extract_image(xref)
+        if info.get("bpc") != 8 or info.get("ext") not in ("jpeg", "png"):
+            continue  # 1-bit fax or JBIG2 pages, JPEG 2000: the page layer covers them
+        out = mark_picture(info["image"])
+        if out is not None:
+            page.replace_image(xref, stream=out)
+            marked += 1
+    return marked
+
+
+def mark_pdf(data: bytes, keys, mark_id: int, code: np.ndarray, mark_picture=None) -> tuple[bytes, int]:
+    """The marked PDF, and how many scanned pages carry the mark in their own pixels."""
     import pikepdf
     import pymupdf
 
@@ -86,6 +111,7 @@ def mark_pdf(data: bytes, keys, mark_id: int, code: np.ndarray) -> bytes:
     with pymupdf.open(stream=data, filetype="pdf") as doc:
         if doc.needs_pass:
             raise ValueError("the PDF is password-protected")
+        scans = _mark_scans(doc, mark_picture) if mark_picture else 0
         xref = 0
         for page in doc:
             r = page.rect
@@ -104,7 +130,7 @@ def mark_pdf(data: bytes, keys, mark_id: int, code: np.ndarray) -> bytes:
                                         pikepdf.String(secrets.token_bytes(16))])
         out = io.BytesIO()
         pdf.save(out, static_id=True)  # keep the /ID just set: qpdf would otherwise make its own
-        return out.getvalue()
+        return out.getvalue(), scans
 
 
 def pdf_pages(data: bytes, pages: int = READ_PAGES, short_side: int = READ_SHORT_SIDE) -> list[np.ndarray]:

@@ -93,10 +93,24 @@ def test_re_saving_keeps_both_layers(typed):
     assert _found(result, typed) and result.layers["file"]["found"]
 
 
-def test_a_scanned_pdf_is_marked_over_the_scan():
+def test_a_scanned_pdf_is_marked_in_the_scan_itself():
     marked = core.mark(cs.scanned_pdf().data, RING, recipient="Bank")
+    assert marked.layers == ["scan", "page", "file"]
     result = core.read(marked.data, RING)
     assert _found(result, marked) and result.layers["page"]["found"]
+    # The overlay deleted and the file token gone: only the scan's own pixels are left.
+    with pymupdf.open(stream=marked.data, filetype="pdf") as doc:
+        scan = doc.extract_image(max(doc[0].get_images(full=True), key=lambda im: im[2] * im[3])[0])["image"]
+    bare = pymupdf.open()
+    page = bare.new_page(width=595, height=842)
+    page.insert_image(page.rect, stream=scan)
+    alone = core.read(bare.tobytes(), RING)
+    assert _found(alone, marked) and not alone.layers["file"]["found"]
+
+
+def test_a_fax_scan_keeps_the_page_layer():
+    marked = core.mark(cs.ccitt_pdf().data, RING, recipient="Bank")
+    assert marked.layers == ["page", "file"] and _found(core.read(marked.data, RING), marked)
 
 
 def test_another_servers_key_finds_nothing(typed):

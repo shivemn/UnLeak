@@ -171,8 +171,10 @@ should not, Unleak reads the mark and your receipt says whose copy it was.
 - **PDFs.** The same keyed tile, laid over every page as a faint see-through
   pattern (about 1% darker, 43 dB on a typed page), so a screenshot, a photo of
   part of a page or a copy printed to PDF still names the recipient; the text
-  itself is untouched. The mark ID and a 64-bit keyed check value also go into the
-  PDF's permanent document ID, which survives forwarding and re-saving.
+  itself is untouched. On scanned pages the image mark also goes into the scan's own
+  pixels, so deleting the overlay does not remove it. The mark ID and a 64-bit keyed
+  check value also go into the PDF's permanent document ID, which survives
+  forwarding and re-saving.
 - **Word, Excel and PowerPoint.** Every picture inside gets the image mark, and the
   file carries the same keyed token as a `DocumentId` property.
 
@@ -434,8 +436,8 @@ repository.
   screen or of a printed page held at an angle) break the keyed layer. Paper
   printouts are untested.
 - Trace in documents: text copied out of a PDF or an Office file carries no mark.
-  The PDF page pattern is one drawn object, which someone who knows it is there can
-  delete in a PDF editor, and the file tokens (PDF document ID, Office property)
+  On typed pages the PDF page pattern is one drawn object, which someone who knows
+  it is there can delete in a PDF editor (scanned pages also carry it in their pixels), and the file tokens (PDF document ID, Office property)
   can be stripped; a Word, Excel or PowerPoint file without pictures has only its
   property. Trace stops a casual leaker, not a determined one.
 - The evidence report's C2PA manifest is signed with Unleak's own certificate, so
