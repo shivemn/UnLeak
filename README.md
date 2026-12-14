@@ -421,8 +421,6 @@ repository.
   (Stable Diffusion 1.5); other editors (SDXL, Flux, closed services) are
   unmeasured. Shield's unit tests use randomly initialised VAEs of the same
   architecture; `notebooks/shield_eval_kaggle.ipynb` measures the real ones.
-- Shield's encoder weights are pinned by SHA-256 to the files CI downloaded from
-  Hugging Face; the hashes have not been compared with ones the publishers state.
 - Shield works at 384 to 512 px and scales its change up to full size, so on
   large photos the change is smooth and a careful look can find it in flat areas
   (about 33 dB PSNR at the standard strength). Light is less visible and weaker.

@@ -35,17 +35,17 @@ VAE_CONFIG = {
     "sample_size": 512,
 }
 
-# Pinned from the files CI downloaded from Hugging Face (the image job prints them).
+# Pinned to a revision, and by SHA-256; both hashes match the ones Hugging Face publishes for the files.
 SURROGATES: dict[str, ModelFile] = {
     "sd": ModelFile(
         "shield-sd-vae/diffusion_pytorch_model.safetensors",
-        "https://huggingface.co/stabilityai/sd-vae-ft-mse/resolve/main/diffusion_pytorch_model.safetensors",
+        "https://huggingface.co/stabilityai/sd-vae-ft-mse/resolve/31f26fdeee1355a5c34592e401dd41e45d25a493/diffusion_pytorch_model.safetensors",
         "a1d993488569e928462932c8c38a0760b874d166399b14414135bd9c42df5815",
         "MIT (stabilityai/sd-vae-ft-mse)",
     ),
     "sdxl": ModelFile(
         "shield-sdxl-vae/diffusion_pytorch_model.safetensors",
-        "https://huggingface.co/madebyollin/sdxl-vae-fp16-fix/resolve/main/diffusion_pytorch_model.safetensors",
+        "https://huggingface.co/madebyollin/sdxl-vae-fp16-fix/resolve/207b116dae70ace3637169f1ddd2434b91b3a8cd/diffusion_pytorch_model.safetensors",
         "1b909373b28f2137098b0fd9dbc6f97f8410854f31f84ddc9fa04b077b0ace2c",
         "MIT (madebyollin/sdxl-vae-fp16-fix)",
     ),
