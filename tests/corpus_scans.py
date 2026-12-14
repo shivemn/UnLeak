@@ -72,7 +72,11 @@ def ccitt_pdf() -> Sample:
     import pikepdf
     import tifffile
 
-    bw = page_image().point(lambda v: 255 if v > 128 else 0).convert("1")
+    from PIL import ImageOps
+
+    # Pillow's 1-bit TIFF stores white as 1, which CCITT (BlackIs1 false) reads as black: code
+    # the inverse, so the page shows black ink on white paper as a real fax does.
+    bw = ImageOps.invert(page_image().point(lambda v: 255 if v > 128 else 0)).convert("1")
     buf = io.BytesIO()
     bw.save(buf, "TIFF", compression="group4", strip_size=1 << 30)  # one strip: one CCITT stream
     with tifffile.TiffFile(io.BytesIO(buf.getvalue())) as tif:
