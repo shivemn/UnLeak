@@ -106,9 +106,15 @@ def _decode_tiff(data: bytes) -> Raster:
 
     with tifffile.TiffFile(io.BytesIO(data)) as tf:
         if len(tf.pages) != 1:
-            raise UnsupportedFile("multi-page TIFF is not supported yet")
+            raise UnsupportedFile("a multi-page TIFF is read page by page (formats.image.tiff_pages)")
         page = tf.pages[0]
-        arr = page.asarray()
+        try:
+            arr = page.asarray()
+        except ValueError as exc:  # a compression this build cannot read
+            raise UnsupportedFile(f"TIFF: {exc}") from exc
+        bilevel = arr.dtype == np.bool_
+        if bilevel:  # fax and scanner 1-bit pages: worked on as 0/255, written back as 1-bit
+            arr = arr.astype(np.uint8) * 255
         if arr.dtype not in (np.uint8, np.uint16):
             raise UnsupportedFile(f"TIFF sample type {arr.dtype} is not supported")
         if arr.ndim == 3 and arr.shape[0] in (3, 4) and arr.shape[2] not in (3, 4):
@@ -120,7 +126,7 @@ def _decode_tiff(data: bytes) -> Raster:
         o = int(tags[274].value) if 274 in tags else 1
         return Raster(FileKind.TIFF, np.ascontiguousarray(arr), o if 1 <= o <= 8 else 1,
                       bytes(icc) if icc is not None else None,
-                      {"photometric": str(page.photometric)})
+                      {"photometric": str(page.photometric), "bilevel": bilevel})
 
 
 # ---- orientation --------------------------------------------------------------
@@ -199,6 +205,19 @@ def _png_insert(png: bytes, chunks: list[bytes]) -> bytes:
 
 # ---- encoding -----------------------------------------------------------------
 
+def write_tiff_page(tw, r: Raster, pixels: np.ndarray) -> None:
+    """One page, lossless, with only its colour profile and orientation; 1-bit stays 1-bit."""
+    extra = [(274, "H", 1, r.orientation, True)] if r.orientation != 1 else []
+    if r.info.get("bilevel") and pixels.ndim == 2:
+        tw.write(pixels > 127, photometric="minisblack", compression="zlib", extratags=extra,
+                 metadata=None, software=False)
+        return
+    photometric = "minisblack" if pixels.ndim == 2 else "rgb"
+    tw.write(pixels, photometric=photometric, compression="zlib", iccprofile=r.icc, extratags=extra,
+             extrasamples=("unassalpha",) if pixels.ndim == 3 and pixels.shape[2] == 4 else None,
+             metadata=None, software=False)
+
+
 def encode(r: Raster, pixels: np.ndarray) -> tuple[bytes, FileKind]:
     """Lossless write of edited pixels with only ICC profile and orientation kept.
 
@@ -225,12 +244,8 @@ def encode(r: Raster, pixels: np.ndarray) -> tuple[bytes, FileKind]:
         import tifffile
 
         out = io.BytesIO()
-        photometric = "minisblack" if pixels.ndim == 2 else "rgb"
-        extra = [(274, "H", 1, r.orientation, True)] if r.orientation != 1 else []
-        tifffile.imwrite(out, pixels, photometric=photometric, compression="zlib",
-                         iccprofile=r.icc, extratags=extra,
-                         extrasamples=("unassalpha",) if pixels.ndim == 3 and pixels.shape[2] == 4 else None,
-                         metadata=None, software=False)
+        with tifffile.TiffWriter(out) as tw:
+            write_tiff_page(tw, r, pixels)
         return out.getvalue(), FileKind.TIFF
     if kind is FileKind.WEBP:
         im = Image.fromarray(pixels)

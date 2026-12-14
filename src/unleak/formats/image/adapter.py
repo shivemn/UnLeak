@@ -38,7 +38,7 @@ from unleak.core.contracts import (
 from unleak.core.sniff import sniff
 from unleak.formats.base import DetectResult, register
 from unleak.formats.image import detect as D  # noqa: N812
-from unleak.formats.image import jpeg, paint, signature
+from unleak.formats.image import jpeg, paint, signature, tiff_pages
 from unleak.formats.image.raster import (
     Raster,
     decode,
@@ -71,13 +71,77 @@ def _camera_exif(data: bytes) -> bool:
         return False
 
 
+def _relabel(item, part: str):
+    return item.model_copy(update={"location": item.location.model_copy(update={"part": part})})
+
+
+def _multi_page(data: bytes) -> bool:
+    try:
+        return sniff(data) is FileKind.TIFF and tiff_pages.count(data) > 1
+    except Exception:  # noqa: BLE001
+        return False
+
+
 class ImageAdapter:
     def __init__(self, kind: FileKind):
         self.kind = kind
 
+    # ---- multi-page TIFF: every page as an image of its own -------------------------------
+
+    def _detect_pages(self, data: bytes, options: JobOptions) -> DetectResult:
+        page_adapter = ImageAdapter(FileKind.TIFF)
+        detections, secrets, extra, kept, notes = [], [], [], [], []
+        pages = tiff_pages.split(data)
+        for i, page in enumerate(pages):
+            found = page_adapter.detect(page, options)
+            detections += [_relabel(d, tiff_pages.part(i)) for d in found.detections]
+            extra += [_relabel(e, tiff_pages.part(i)) for e in found.extra_edits]
+            secrets += found.secrets
+            kept += found.kept
+            notes += [n for n in found.notes if n not in notes]
+        notes.append(f"{len(pages)} pages read one by one")
+        return DetectResult(detections, secrets, extra_edits=extra, kept=kept, notes=notes)
+
+    def _page_plans(self, plan: Plan, n: int) -> list[Plan]:
+        plans = [[] for _ in range(n)]
+        for e in plan.edits:
+            i = tiff_pages.index(e.location.part)
+            if i is not None and 0 <= i < n:
+                plans[i].append(_relabel(e, PART))
+        return [Plan(kind=FileKind.TIFF, edits=tuple(p), strip_metadata=plan.strip_metadata) for p in plans]
+
+    def _apply_pages(self, data: bytes, plan: Plan) -> bytes:
+        page_adapter = ImageAdapter(FileKind.TIFF)
+        pages = tiff_pages.split(data)
+        plans = self._page_plans(plan, len(pages))
+        return tiff_pages.join([page_adapter.apply(page, p) if p.edits else page
+                                for page, p in zip(pages, plans, strict=True)])
+
+    def _verify_pages(self, data: bytes, secrets: list[str]) -> VerifyReport:
+        page_adapter = ImageAdapter(FileKind.TIFF)
+        findings = [f for f in metadata_findings(data, FileKind.TIFF)]
+        for i, page in enumerate(tiff_pages.split(data)):
+            report = page_adapter.verify(page, secrets)
+            findings += [_relabel(f, tiff_pages.part(i)) for f in report.findings
+                         if f.type is not FindingType.METADATA]
+        return VerifyReport(kind=FileKind.TIFF, findings=tuple(findings), parser="opencv+rapidocr (per page)")
+
+    def _quality_pages(self, original: bytes, output: bytes, plan: Plan) -> QualityReport:
+        page_adapter = ImageAdapter(FileKind.TIFF)
+        before, after = tiff_pages.split(original), tiff_pages.split(output)
+        if len(before) != len(after):
+            return QualityReport(untouched_identical=False, notes=(f"{len(before)} pages became {len(after)}",))
+        reports = [page_adapter.quality(a, b, p)
+                   for a, b, p in zip(before, after, self._page_plans(plan, len(before)), strict=True)]
+        same = all(r.untouched_identical for r in reports)
+        return QualityReport(untouched_identical=same,
+                             notes=(f"{len(before)} pages; untouched pixels {'identical' if same else 'differ'}",))
+
     # ---- detect -----------------------------------------------------------------
 
     def detect(self, data: bytes, options: JobOptions) -> DetectResult:
+        if _multi_page(data):
+            return self._detect_pages(data, options)
         r = decode(data, self.kind)
         img = to_display_rgb8(r)
         sw, sh = r.size
@@ -150,6 +214,8 @@ class ImageAdapter:
     # ---- apply ------------------------------------------------------------------
 
     def apply(self, data: bytes, plan: Plan) -> bytes:
+        if _multi_page(data):
+            return self._apply_pages(data, plan)
         kind = sniff(data)
         r = decode(data, kind)
         w, h = r.size
@@ -189,6 +255,8 @@ class ImageAdapter:
     # ---- verify -----------------------------------------------------------------
 
     def verify(self, data: bytes, secrets: list[str]) -> VerifyReport:
+        if _multi_page(data):
+            return self._verify_pages(data, secrets)
         kind = sniff(data)
         r = _decode_independently(data, kind)
         img = to_display_rgb8(r)
@@ -231,6 +299,8 @@ class ImageAdapter:
     # ---- quality -------------------------------------------------------------
 
     def quality(self, original: bytes, output: bytes, plan: Plan) -> QualityReport:
+        if _multi_page(original):
+            return self._quality_pages(original, output, plan)
         kind_in, kind_out = sniff(original), sniff(output)
         a, b = decode(original, kind_in), decode(output, kind_out)
         notes = []

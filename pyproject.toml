@@ -50,6 +50,7 @@ image = [
   "open-image-models>=0.6",
   "jpeglib>=1.0.2; platform_machine != 'aarch64'",
   "tifffile>=2024.1",
+  "imagecodecs>=2024.6",  # TIFF compressions tifffile cannot read alone: fax (CCITT), LZW, JPEG
   "pillow>=10.1",
   "pillow-heif>=0.16",
 ]

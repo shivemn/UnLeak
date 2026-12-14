@@ -277,3 +277,49 @@ def test_api_returns_png_for_heic(tmp_path):
     r = client.post("/v1/quick", files={"file": ("c.jpg", ci.id_card().data, "image/jpeg")},
                     data={"image_mode": "id_copy", "stamp": "SPECIMEN KYC"})
     assert r.status_code == 200 and r.headers["content-type"] == "image/jpeg"
+
+
+# ---- multi-page TIFF (fax and scanner output) ------------------------------------------------
+
+def _multipage_tiff() -> bytes:
+    """A typed page with identifiers (8-bit), the same page as a 1-bit fax, and a blank page."""
+    import corpus_scans as cs
+
+    page = cs.page_image()
+    fax = page.point(lambda v: 255 if v > 160 else 0).convert("1")
+    buf = io.BytesIO()
+    page.save(buf, "TIFF", compression="tiff_deflate", save_all=True,
+              append_images=[fax, Image.new("L", page.size, 255)])
+    return buf.getvalue()
+
+
+def test_multi_page_tiff_is_redacted_page_by_page():
+    pytest.importorskip("imagecodecs")
+    import tifffile
+
+    from unleak.formats.image import tiff_pages
+
+    data = _multipage_tiff()
+    assert tiff_pages.count(data) == 3
+    result = pipeline.remove(data)
+    parts = {d.location.part for d in result.detections}
+    assert {"page:1", "page:2"} <= parts and "page:3" not in parts
+    assert result.verify.clean and result.quality.untouched_identical
+    with tifffile.TiffFile(io.BytesIO(result.output)) as tf:
+        assert len(tf.pages) == 3
+        assert tf.pages[1].asarray().dtype == np.bool_  # the 1-bit page stayed 1-bit
+        assert np.array_equal(tf.pages[2].asarray(), np.full_like(tf.pages[2].asarray(), 255))
+    text = " ".join(" ".join(r.text for r in D.ocr_rows(np.asarray(Image.open(io.BytesIO(p)).convert("RGB"))))
+                    for p in tiff_pages.split(result.output))
+    assert AADHAAR.replace(" ", "") not in text.replace(" ", "")
+
+
+def test_a_fax_tiff_compressed_with_ccitt_is_read():
+    pytest.importorskip("imagecodecs")
+    import corpus_scans as cs
+
+    fax = cs.page_image().convert("L").point(lambda v: 255 if v > 160 else 0).convert("1")
+    buf = io.BytesIO()
+    fax.save(buf, "TIFF", compression="group4")
+    result = pipeline.remove(buf.getvalue())
+    assert any(d.entity is EntityType.AADHAAR for d in result.detections) and result.verify.clean

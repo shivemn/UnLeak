@@ -81,6 +81,8 @@ redaction deletes the image pixels under them, whatever the image's encoding
   photo), keeps the photo, and stamps the photo and number with the recipient,
   purpose and date so the copy cannot be reused elsewhere. Auto mode never does
   this: an ID found by chance is redacted completely, face included.
+- **Multi-page TIFFs** from faxes and scanners are handled page by page; 1-bit
+  pages stay 1-bit, and fax (CCITT) compression is read.
 - **Detect small, edit big.** Detectors see a copy at most 1280 px on its long side
   and run in parallel; the edit happens at full resolution.
 - **Signatures** on cheques, forms, letters and ID cards are found by Unleak's own
@@ -467,8 +469,8 @@ repository.
   it from its GitHub source, so the ARM64 image edits JPEGs block by block; a
   plain `pip install` on ARM64 leaves it out and re-encodes JPEGs at quality 95,
   which the quality report says.
-- Images: CMYK JPEGs are re-encoded at quality 95 (noted in the quality report);
-  multi-page TIFFs are refused.
+- Images: CMYK JPEGs are re-encoded at quality 95 (noted in the quality report).
+  Multi-page TIFFs (fax and scanner output) are read page by page, up to 200 pages.
 
 - Scanned PDFs: OCR reads print down to about 7 pt at 200 dpi; handwriting,
   faint photocopies and stamps can be missed (signatures: see above).
