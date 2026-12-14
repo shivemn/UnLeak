@@ -45,7 +45,7 @@ is rendered (at 2000 px on its long side) and read with the same OCR, face, QR
 and signature detectors used for photos, so a PAN on a photocopy is validated like a PAN in
 a typed document. Boxes are mapped back through the page's rotation, and the
 redaction deletes the image pixels under them, whatever the image's encoding
-(JPEG, JPEG 2000, CCITT fax or 1-bit), together with any text layer there.
+(JPEG, JPEG 2000, CCITT fax, JBIG2 or 1-bit), together with any text layer there.
 
 - **Searchable scans.** Most scanners add an invisible OCR text layer. Verify
   compares it with what OCR sees on the picture: a layer that repeats the page is
