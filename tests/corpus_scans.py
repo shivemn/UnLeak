@@ -71,7 +71,6 @@ def ccitt_pdf() -> Sample:
     """A bilevel scan stored as CCITT Group 4, as office scanners write them."""
     import pikepdf
     import tifffile
-
     from PIL import ImageOps
 
     # Pillow's 1-bit TIFF stores white as 1, which CCITT (BlackIs1 false) reads as black: code

@@ -99,3 +99,45 @@ def test_small_logos_are_not_read(monkeypatch):
 
     with pymupdf.open(stream=corpus_scans.mixed_pdf().data, filetype="pdf") as doc:
         assert scan.pictures(doc[0]) == []
+
+
+# ---- drawings: EMF, WMF, SVG and GIF ------------------------------------------------------
+
+def test_drawings_and_gifs_inside_a_word_file_are_redacted():
+    from unleak.formats.office import drawings
+    from unleak.formats.office.ooxml import Package
+
+    sample = ce.docx_with_drawings()
+    pkg = Package.read(sample.data)
+    assert [r.read(pkg.parts["word/media/chart.emf"]) for r in drawings.emf_runs(pkg.parts["word/media/chart.emf"])] \
+        == [f"PAN {ce.PAN}", "Call +91 98765 43210"]
+    result = pipeline.remove(sample.data)
+    assert result.verify.clean, [f.detail for f in result.verify.findings]
+    parts = {d.location.part.split("#")[0].split("@")[0] for d in result.detections}
+    assert {"word/media/chart.emf", "word/media/old.wmf", "word/media/diagram.svg", "word/media/scan.gif"} <= parts
+    out = Package.read(result.output)
+    emf = out.parts["word/media/chart.emf"]
+    texts = [r.read(emf) for r in drawings.emf_runs(emf)]
+    assert ce.PAN not in " ".join(texts) and "98765" not in " ".join(texts) and texts[0].startswith("PAN X")
+    assert len(emf) == len(pkg.parts["word/media/chart.emf"])  # redacted in place: same size, still valid
+    wmf = out.parts["word/media/old.wmf"]
+    assert "98765" not in drawings.wmf_runs(wmf)[0].read(wmf)
+    svg = out.parts["word/media/diagram.svg"]
+    assert ce.PAN.encode() not in svg and b"<svg" in svg
+    assert out.parts["word/media/scan.gif"][:6] == b"GIF89a" or out.parts["word/media/scan.gif"][:6] == b"GIF87a"
+    import docx
+
+    docx.Document(io.BytesIO(result.output))  # still opens
+
+
+def test_an_animated_gif_is_reported_not_passed():
+    frames = [Image.new("RGB", (40, 40), c) for c in ("red", "green", "blue")]
+    buf = io.BytesIO()
+    frames[0].save(buf, "GIF", save_all=True, append_images=frames[1:])
+    out = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(ce.docx_with_card().data)) as src, zipfile.ZipFile(out, "w") as dst:
+        for info in src.infolist():
+            dst.writestr(info, src.read(info.filename))
+        dst.writestr("word/media/anim.gif", buf.getvalue())
+    report = pipeline.audit(out.getvalue())
+    assert any(f.type is FindingType.NOT_CHECKED and "animated" in f.detail for f in report.findings)

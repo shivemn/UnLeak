@@ -480,8 +480,10 @@ repository.
   CPU limit (120 s, roughly 50 pages); raise `UNLEAK_SANDBOX_CPU_S` for more.
 - PDFs: the width of a redaction box can hint at the length of what was removed.
   Unleak reports this as a low-severity finding; it does not re-typeset lines.
-- Pictures in Office files are scanned when they are JPEG, PNG, WebP or TIFF;
-  EMF and WMF drawings, GIF and SVG are reported as not checked. On typed PDF
+- Pictures in Office files: JPEG, PNG, WebP and TIFF are read like photos, GIFs too
+  (animated GIFs are reported as not checked). EMF, WMF and SVG drawings have their
+  text read and redacted in place, and an SVG's embedded pictures are read; a
+  bitmap inside an EMF drawing is reported as not checked. On typed PDF
   pages, pictures smaller than 1.5% of the page (logos, icons) are not read.
 - The sandbox is tested on x86-64 and ARM64 Linux in CI, but whether a given
   host lets the worker create namespaces depends on its kernel and AppArmor

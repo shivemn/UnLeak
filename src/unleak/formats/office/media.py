@@ -6,8 +6,9 @@ codes and identifiers in the pixels are found, filled and checked again, and EXI
 (GPS, camera) is removed. The redacted image replaces the part in place, keeping
 its name and format, so every reference to it in the document still works.
 
-Pictures in formats the image adapter cannot read (EMF and WMF drawings, GIF,
-SVG) are reported, not silently passed.
+EMF and WMF drawings, SVG and single-frame GIF pictures are read by ``drawings``
+(their text records, text elements and pixels). Anything else is reported, not
+silently passed.
 """
 
 from __future__ import annotations
@@ -27,6 +28,7 @@ from unleak.core.contracts import (
 )
 from unleak.core.contracts import Plan as _Plan
 from unleak.core.sniff import UnsupportedFile, sniff
+from unleak.formats.office import drawings
 
 _MEDIA = re.compile(r"(word|xl|ppt)/media/[^/]+")
 _READABLE = IMAGE_KINDS - {"heic"}  # HEIC comes back as PNG, which would break the part's name
@@ -57,10 +59,30 @@ def media_parts(pkg) -> tuple[list[tuple[str, FileKind]], list[str]]:
     return readable, other
 
 
+def drawing_parts(pkg, other: list[str]) -> tuple[list[str], list[str]]:
+    """(EMF, WMF, SVG and GIF pictures ``drawings`` reads, the rest)."""
+    adapter_cls, _ = _image_adapter()
+    read, rest = [], []
+    for name in other:
+        kind = drawings.kind_of(pkg.parts[name])
+        ok = drawings.readable(name, pkg.parts[name]) and (kind != drawings.GIF or adapter_cls is not None)
+        (read if ok else rest).append(name)
+    return read, rest
+
+
 def detect(pkg, options: JobOptions, detections: list[Detection], secrets: list[str],
            extra: list[Edit], notes: list[str]) -> None:
     adapter_cls, part = _image_adapter()
     readable, other = media_parts(pkg)
+    drawn, other = drawing_parts(pkg, other)
+    for name in drawn:
+        found, values = drawings.detect(name, pkg.parts[name], options, adapter_cls)
+        detections += found
+        secrets += values
+    if drawn:
+        notes.append(f"{len(drawn)} drawing(s) or GIF picture(s) read")
+    if other:
+        notes.append(f"{len(other)} picture(s) in formats Unleak cannot read")
     if adapter_cls is None:
         if readable:
             notes.append(f"{len(readable)} picture(s) not scanned: it needs unleak[image]")
@@ -78,17 +100,18 @@ def detect(pkg, options: JobOptions, detections: list[Detection], secrets: list[
 
         if not signature.available():
             notes.append(signature.NOT_CHECKED)
-    if other:
-        notes.append(f"{len(other)} picture(s) in formats Unleak cannot read (EMF, WMF, GIF or SVG)")
 
 
 def apply(pkg, plan: _Plan) -> None:
     """Redact every readable picture the plan touches; with ``strip_metadata``, rewrite
     the others too, so their EXIF (GPS, camera) goes."""
     adapter_cls, part = _image_adapter()
+    readable, other = media_parts(pkg)
+    for name in drawing_parts(pkg, other)[0]:
+        pkg.parts[name] = drawings.apply(name, pkg.parts[name], list(plan.edits), plan.strip_metadata,
+                                         adapter_cls, part)
     if adapter_cls is None:
         return
-    readable, _ = media_parts(pkg)
     for name, kind in readable:
         edits = tuple(e.model_copy(update={"location": e.location.model_copy(update={"part": part})})
                       for e in plan.edits if e.location.part == name)
@@ -112,8 +135,11 @@ def findings(pkg, secrets: list[str]) -> list[Finding]:
             report = adapter_cls(kind).verify(pkg.parts[name], secrets)
             out += [f.model_copy(update={"location": f.location.model_copy(update={"part": name})})
                     for f in report.findings]
+    drawn, other = drawing_parts(pkg, other)
+    for name in drawn:
+        out += drawings.findings(name, pkg.parts[name], secrets, adapter_cls)
     if other:
         out.append(Finding(type=FindingType.NOT_CHECKED, severity=Severity.LOW, location=Location(part="media"),
-                           detail=f"{len(other)} picture(s) in formats Unleak cannot read (EMF, WMF, GIF or SVG): "
+                           detail=f"{len(other)} picture(s) in formats Unleak cannot read (such as animated GIFs): "
                                   "not checked"))
     return out

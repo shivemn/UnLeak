@@ -71,3 +71,90 @@ def pdf_with_card() -> Sample:
         y += 18
     page.insert_image(pymupdf.Rect(72, 300, 392, 501), stream=card_jpeg())
     return Sample(doc.tobytes(), [AADHAAR, PAN])
+
+
+# ---- drawings: EMF, WMF, SVG and GIF ------------------------------------------------------
+
+def emf(text: str, plus_text: str) -> bytes:
+    """A minimal EMF: one EXTTEXTOUTW record with ``text`` and an EMF+ DrawString with ``plus_text``."""
+    import struct
+
+    def record(rtype: int, body: bytes) -> bytes:
+        body += b"\x00" * (-len(body) % 4)
+        return struct.pack("<II", rtype, 8 + len(body)) + body
+
+    s = text.encode("utf-16-le")
+    s += b"\x00" * (-len(s) % 4)
+    emrtext = struct.pack("<iiIII4iI", 10, 10, len(text), 76, 0, 0, 0, 100, 20, 76 + len(s)) + s
+    exttext = record(84, struct.pack("<4iIff", 0, 0, 100, 20, 1, 1.0, 1.0) + emrtext + b"\x00" * 4 * len(text))
+    p = plus_text.encode("utf-16-le")
+    p += b"\x00" * (-len(p) % 4)
+    draw = struct.pack("<HHII", 0x401C, 0, 12 + 28 + len(p), 28 + len(p)) + \
+        struct.pack("<III4f", 0, 0, len(plus_text), 0, 0, 100, 20) + p
+    comment = record(70, struct.pack("<I", 4 + len(draw)) + b"EMF+" + draw)
+    eof = record(14, struct.pack("<III", 0, 16, 20))
+    body = exttext + comment + eof
+    header = struct.pack("<II4i4i4sIIIHHIIIiiii", 1, 88, 0, 0, 100, 20, 0, 0, 1000, 200, b" EMF", 0x10000,
+                         88 + len(body), 4, 1, 0, 0, 0, 0, 1024, 768, 320, 240)
+    return header + body
+
+
+def wmf(text: str) -> bytes:
+    """A minimal WMF with one EXTTEXTOUT record."""
+    import struct
+
+    s = text.encode("cp1252")
+    s += b"\x00" * (len(s) % 2)
+    ext = struct.pack("<IHhhhH", (6 + 8 + len(s)) // 2, 0x0A32, 10, 10, len(text), 0) + s
+    eof = struct.pack("<IH", 3, 0)
+    body = ext + eof
+    header = struct.pack("<HHHIHIH", 1, 9, 0x0300, (18 + len(body)) // 2, 0, len(ext) // 2, 0)
+    return header + body
+
+
+def text_png(text: str, size=(900, 160)) -> bytes:
+    from PIL import ImageDraw
+
+    from corpus_images import _font
+
+    img = Image.new("RGB", size, "white")
+    ImageDraw.Draw(img).text((20, 50), text, fill="black", font=_font(48))
+    buf = io.BytesIO()
+    img.save(buf, "PNG")
+    return buf.getvalue()
+
+
+def svg(text: str, picture: bytes) -> bytes:
+    import base64
+
+    uri = "data:image/png;base64," + base64.b64encode(picture).decode()
+    return (f'<?xml version="1.0" encoding="UTF-8"?><svg xmlns="http://www.w3.org/2000/svg" '
+            f'xmlns:xlink="http://www.w3.org/1999/xlink" width="900" height="400"><title>Diagram</title>'
+            f'<text x="10" y="40">Holder: <tspan>{text}</tspan></text>'
+            f'<image x="0" y="200" width="900" height="160" xlink:href="{uri}"/></svg>').encode()
+
+
+def gif(text: str) -> bytes:
+    img = Image.open(io.BytesIO(text_png(text))).convert("P", palette=Image.Palette.ADAPTIVE, colors=16)
+    buf = io.BytesIO()
+    img.save(buf, "GIF")
+    return buf.getvalue()
+
+
+def docx_with_drawings() -> Sample:
+    """A Word file whose media holds an EMF chart, a WMF drawing, an SVG and a GIF, each with
+    identifiers in it (added as parts; the body references only a photo)."""
+    import zipfile
+
+    from corpus import PHONE
+
+    base = docx_with_card().data
+    out = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(base)) as src, zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as dst:
+        for info in src.infolist():
+            dst.writestr(info, src.read(info.filename))
+        dst.writestr("word/media/chart.emf", emf(f"PAN {PAN}", f"Call {PHONE}"))
+        dst.writestr("word/media/old.wmf", wmf(f"Mobile {PHONE}"))
+        dst.writestr("word/media/diagram.svg", svg(f"PAN {PAN}", text_png(f"Aadhaar {AADHAAR}")))
+        dst.writestr("word/media/scan.gif", gif(f"Aadhaar {AADHAAR}"))
+    return Sample(out.getvalue(), [AADHAAR, PAN, PHONE])
