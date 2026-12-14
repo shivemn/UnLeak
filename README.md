@@ -201,6 +201,27 @@ convincing fake.
 - **Ensembles.** `--encoder sd --encoder sdxl` attacks the SD 1.x/2.x and SDXL
   VAEs together, which transfers better to editors Shield never saw.
 
+**What it stops, measured.** On a Kaggle T4 (`notebooks/shield_eval_kaggle.ipynb`):
+7 portraits (6 synthetic, one public-domain), 2 edits each per editor, with Stable
+Diffusion 1.5. "Same person" means OpenCV's SFace still matches the edited face to
+the original.
+
+| Shield | PSNR | img2img edit: same person | after JPEG 75 | inpainting edit: same person |
+| --- | --- | --- | --- | --- |
+| none | | 86% | | 100% |
+| light | 36 dB | 36% | 50% | 100% |
+| standard | 32 dB | 14% | 29% | 100% |
+| strong | 28 dB | 14% | 14% | 86% |
+
+- **It works against editors that redraw the whole photo** (img2img, restyling):
+  at the standard strength the edit stops looking like the person in most cases,
+  and still does after a JPEG round trip, as a platform upload would do.
+- **It does not stop inpainting**: the editor keeps the face's own pixels and paints
+  a new scene around them, so the face stays recognisable whatever Shield does. A
+  fake made that way can still be convincing. Use Trace and share less.
+- With 14 edits per cell, one edit is 7 points: small differences between rows are
+  noise. The ensemble with SDXL's encoder did not help against SD 1.5 (21%).
+
 It is slow on a CPU. With a 12 MP photo on a 4-vCPU x86 VM, one step costs about
 5 s at 384 px on 2 threads (the service default: 20 steps, about 2 minutes) or
 at 512 px on 4 threads (the CLI default: 30 steps, about 2.5 minutes), plus
@@ -394,11 +415,12 @@ repository.
   (strong JPEG, upscaling, diffusion-based denoising; Hönig et al., 2024) and
   transfer only partly to editors built on other encoders (Flux, closed
   services). Treat it as one layer, with Trace and with sharing less.
-- Shield's unit tests use randomly initialised VAEs of the same architecture
-  (same code path and cost); CI only downloads the real ones, when it
-  builds the image. Its effect on real editors is unmeasured: run
-  `notebooks/shield_eval_kaggle.ipynb` on a free Kaggle GPU, or
-  run `scripts/shield_eval.py` with `unleak models --shield` and an img2img model.
+- Shield does not protect against inpainting (a new scene painted around the
+  untouched face): measured, the face stayed recognisable in 86 to 100% of edits.
+  Against whole-photo edits it was measured on 7 portraits and one editor
+  (Stable Diffusion 1.5); other editors (SDXL, Flux, closed services) are
+  unmeasured. Shield's unit tests use randomly initialised VAEs of the same
+  architecture; `notebooks/shield_eval_kaggle.ipynb` measures the real ones.
 - Shield's encoder weights are pinned by SHA-256 to the files CI downloaded from
   Hugging Face; the hashes have not been compared with ones the publishers state.
 - Shield works at 384 to 512 px and scales its change up to full size, so on
