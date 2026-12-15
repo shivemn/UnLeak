@@ -319,7 +319,6 @@ async function showReview(id) {
   $(".apply", review).textContent = data.detections.length ? "Remove ticked items" : "Clean the metadata";
   show($("#redact-progress"), false);
   show(review);
-  $("h2", review).focus?.();
 }
 
 async function applyReview() {
@@ -540,6 +539,15 @@ document.addEventListener("DOMContentLoaded", () => {
   $("#redact-review .apply").addEventListener("click", applyReview);
   $(".select-all").addEventListener("click", () => $$("#redact-review .findings input").forEach((b) => { b.checked = true; }));
   $(".select-none").addEventListener("click", () => $$("#redact-review .findings input").forEach((b) => { b.checked = false; }));
+  // Links that open a tab (in the header and the hero), and the header's glass once scrolled.
+  $$("a[data-tab]").forEach((a) => a.addEventListener("click", () => {
+    const tab = document.getElementById(a.dataset.tab);
+    if (tab) selectTab(tab);
+  }));
+  const nav = $("#nav");
+  const onScroll = () => nav.classList.toggle("scrolled", window.scrollY > 24);
+  window.addEventListener("scroll", onScroll, { passive: true });
+  onScroll();
   $$(".cancel").forEach((b) => b.addEventListener("click", cancel));
   $$(".restart").forEach((b) => b.addEventListener("click", resetAll));
 });

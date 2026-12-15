@@ -4,28 +4,70 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<meta name="description" content="Remove personal data from documents, photos, videos and recordings, and check that it is really gone.">
+<meta name="theme-color" content="#111113">
+<meta name="description" content="Remove personal data from documents, photos, videos and recordings, and check that it is really gone. Free, open source, nothing kept.">
 <title>Unleak: remove personal data from files</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="/fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/style.css">
 <script src="/app.js" defer></script>
 </head>
 <body>
-<header class="top">
-  <div class="wrap">
-    <a class="brand" href="/"><img src="/favicon.svg" alt="" width="28" height="28"> Unleak</a>
-    <p class="tagline">Remove personal data from a file, and check it is really gone.</p>
+<header class="nav" id="nav">
+  <div class="wrap nav-inner">
+    <a class="brand" href="/"><img src="/favicon.svg" alt="" width="26" height="26"><span>Unleak</span></a>
+    <nav class="nav-links" aria-label="Sections">
+      <a href="#tool" data-tab="tab-redact">Redact</a>
+      <a href="#tool" data-tab="tab-check">Check a file</a>
+      <a href="#tool" data-tab="tab-shield">Protect a photo</a>
+      <a href="#tool" data-tab="tab-trace">Trace a leak</a>
+      <a href="#how">How it works</a>
+    </nav>
+    <a class="btn btn-light nav-cta" href="#tool" data-tab="tab-redact">Redact a file <span class="arrow" aria-hidden="true">↗</span></a>
   </div>
 </header>
 
-<nav class="tabs wrap" role="tablist" aria-label="What do you want to do?">
-  <button role="tab" id="tab-redact" aria-controls="panel-redact" aria-selected="true">Redact a file</button>
-  <button role="tab" id="tab-check" aria-controls="panel-check" aria-selected="false" tabindex="-1">Check a file</button>
-  <button role="tab" id="tab-shield" aria-controls="panel-shield" aria-selected="false" tabindex="-1">Protect a photo</button>
-  <button role="tab" id="tab-trace" aria-controls="panel-trace" aria-selected="false" tabindex="-1">Who leaked it?</button>
-</nav>
+<section class="hero" aria-labelledby="hero-title">
+  <div class="hero-sky" aria-hidden="true">
+    <div class="beam"></div>
+    <div class="beam beam-2"></div>
+    <div class="horizon"></div>
+    <div class="grain"></div>
+  </div>
+  <div class="wrap hero-content">
+    <p class="pill">// Free · Open source · Nothing kept</p>
+    <h1 id="hero-title">Share the file. <em>Not</em> the personal&nbsp;data.</h1>
+    <p class="lede">Unleak finds Aadhaar and PAN numbers, phone numbers, faces, signatures and more in your documents, photos, videos and recordings. It removes them from the file itself, then checks that they are really gone.</p>
+    <div class="cta">
+      <a class="btn btn-light" href="#tool" data-tab="tab-redact">Redact a file <span class="arrow" aria-hidden="true">↗</span></a>
+      <a class="btn btn-ghost" href="#how">How it works</a>
+    </div>
+  </div>
+  <div class="strip">
+    <div class="wrap"><p class="eyebrow">// Works with</p></div>
+    <div class="marquee" aria-label="PDF, Word, Excel, PowerPoint, photos, screenshots, scans, video, audio, email and text">
+      <div class="track" aria-hidden="true">
+        <span>PDF</span><span>Word</span><span>Excel</span><span>PowerPoint</span><span>Photos</span><span>Screenshots</span><span>Scans</span><span>Video</span><span>Voice notes</span><span>Email</span><span>Text &amp; CSV</span>
+        <span>PDF</span><span>Word</span><span>Excel</span><span>PowerPoint</span><span>Photos</span><span>Screenshots</span><span>Scans</span><span>Video</span><span>Voice notes</span><span>Email</span><span>Text &amp; CSV</span>
+      </div>
+    </div>
+  </div>
+</section>
 
-<main class="wrap">
+<main id="tool" class="tool">
+  <div class="wrap">
+    <div class="section-head">
+      <p class="eyebrow">// The tool</p>
+      <h2>Drop a file. See what we found. <em>Download</em> it clean.</h2>
+    </div>
+
+    <div class="tool-body">
+      <nav class="tabs" role="tablist" aria-label="What do you want to do?">
+        <button role="tab" id="tab-redact" aria-controls="panel-redact" aria-selected="true">Redact a file</button>
+        <button role="tab" id="tab-check" aria-controls="panel-check" aria-selected="false" tabindex="-1">Check a file</button>
+        <button role="tab" id="tab-shield" aria-controls="panel-shield" aria-selected="false" tabindex="-1">Protect a photo</button>
+        <button role="tab" id="tab-trace" aria-controls="panel-trace" aria-selected="false" tabindex="-1">Who leaked it?</button>
+      </nav>
 
 <!-- Redact ------------------------------------------------------------------------- -->
 <section id="panel-redact" role="tabpanel" aria-labelledby="tab-redact">
@@ -64,7 +106,7 @@
       </fieldset>
     </details>
 
-    <button type="submit" class="primary">Find personal data</button>
+    <button type="submit" class="btn btn-light">Find personal data <span class="arrow" aria-hidden="true">↗</span></button>
   </form>
 
   <div id="redact-progress" class="card hidden" aria-live="polite">
@@ -75,24 +117,26 @@
   </div>
 
   <div id="redact-review" class="card hidden">
-    <h2>What we found</h2>
+    <p class="eyebrow">// Review</p>
+    <h3>What we found</h3>
     <p class="note">Ticked items will be removed. Untick anything you want to keep. Values are shown partly hidden.</p>
     <div class="row-actions"><button type="button" class="link select-all">Tick all</button> · <button type="button" class="link select-none">Untick all</button></div>
     <ul class="findings"></ul>
     <p class="empty hidden">Nothing personal was found. Metadata (author, GPS location, edit history) is still removed.</p>
     <div class="buttons">
-      <button type="button" class="primary apply">Remove ticked items</button>
+      <button type="button" class="btn btn-light apply">Remove ticked items</button>
       <button type="button" class="link cancel">Cancel and delete</button>
     </div>
   </div>
 
   <div id="redact-result" class="card hidden">
-    <h2 class="result-title">Done</h2>
+    <p class="eyebrow">// Verified</p>
+    <h3 class="result-title">Done</h3>
     <p class="result-text"></p>
     <ul class="report"></ul>
     <div class="buttons">
-      <a class="primary download" href="#">Download the clean file</a>
-      <button type="button" class="secondary receipt hidden">Save the Trace receipt</button>
+      <a class="btn btn-light download" href="#">Download the clean file <span class="arrow" aria-hidden="true">↓</span></a>
+      <button type="button" class="btn btn-ghost receipt hidden">Save the Trace receipt</button>
     </div>
     <p class="note once">You can download it once. After that, or after 15 minutes, it is deleted from our server.</p>
     <p class="note receipt-note hidden">Keep the receipt private and safe: it is the only record of who received this copy.</p>
@@ -110,10 +154,11 @@
       <span class="drop-hint">Nothing is changed. The file is not kept.</span>
       <span class="drop-name" aria-live="polite"></span>
     </label>
-    <button type="submit" class="primary">Check it</button>
+    <button type="submit" class="btn btn-light">Check it</button>
   </form>
   <div id="check-result" class="card hidden" aria-live="polite">
-    <h2 class="result-title"></h2>
+    <p class="eyebrow">// Report</p>
+    <h3 class="result-title"></h3>
     <ul class="report"></ul>
     <button type="button" class="link restart">Check another file</button>
   </div>
@@ -138,7 +183,7 @@
       </select>
     </label>
     <label class="check"><input type="checkbox" name="faces_only"> Protect faces only and leave the rest almost untouched</label>
-    <button type="submit" class="primary">Protect the photo</button>
+    <button type="submit" class="btn btn-light">Protect the photo</button>
   </form>
   <div id="shield-progress" class="card hidden" aria-live="polite">
     <div class="spinner" aria-hidden="true"></div>
@@ -147,9 +192,10 @@
     <button type="button" class="link cancel">Cancel and delete</button>
   </div>
   <div id="shield-result" class="card hidden">
-    <h2 class="result-title">Protected</h2>
+    <p class="eyebrow">// Protected</p>
+    <h3 class="result-title">Protected</h3>
     <p class="result-text"></p>
-    <a class="primary download" href="#">Download the protected photo</a>
+    <a class="btn btn-light download" href="#">Download the protected photo <span class="arrow" aria-hidden="true">↓</span></a>
     <p class="note">You can download it once. After that, or after 15 minutes, it is deleted from our server.</p>
     <button type="button" class="link restart">Protect another photo</button>
   </div>
@@ -171,10 +217,11 @@
       <span class="drop-hint">The .json receipts Unleak gave you when you shared. They stay in your browser until you press the button.</span>
       <span class="drop-name" aria-live="polite"></span>
     </label>
-    <button type="submit" class="primary">Read the mark</button>
+    <button type="submit" class="btn btn-light">Read the mark</button>
   </form>
   <div id="trace-result" class="card hidden" aria-live="polite">
-    <h2 class="result-title"></h2>
+    <p class="eyebrow">// Trace</p>
+    <h3 class="result-title"></h3>
     <p class="result-text"></p>
     <details class="evidence hidden">
       <summary>Make an evidence report and complaint (PDF)</summary>
@@ -184,7 +231,7 @@
         <label>Your name <input type="text" name="complainant" maxlength="120"></label>
         <label>How to contact you <input type="text" name="contact" maxlength="120"></label>
         <label class="check"><input type="checkbox" name="intimate"> It is an intimate image <small>(platforms must act within 2 hours)</small></label>
-        <button type="submit" class="secondary">Download the evidence report</button>
+        <button type="submit" class="btn btn-ghost">Download the evidence report</button>
       </form>
     </details>
     <button type="button" class="link restart">Check another copy</button>
@@ -192,22 +239,57 @@
 </section>
 
 <div id="error" class="card error hidden" role="alert">
-  <h2>Something went wrong</h2>
+  <p class="eyebrow">// Stopped</p>
+  <h3>Something went wrong</h3>
   <p class="error-text"></p>
   <ul class="report"></ul>
   <button type="button" class="link restart">Start again</button>
 </div>
-
+    </div>
+  </div>
 </main>
 
-<footer class="wrap foot">
-  <h2>What happens to your file</h2>
-  <ul>
-    <li>It is processed on this server only, in a sandbox with no network, and encrypted while it waits.</li>
-    <li>After you download the result, or after 15 to 30 minutes if you do not, it is deleted. Nothing is kept: no copies, no logs of names or addresses.</li>
-    <li>The result is checked again before you get it. If Unleak cannot confirm the personal data is gone, it does not give the file back.</li>
-    <li>Unleak is free and open source (AGPL-3.0).</li>
-  </ul>
+<section id="how" class="light" aria-labelledby="how-title">
+  <div class="wrap">
+    <div class="section-head">
+      <p class="eyebrow">// How it works</p>
+      <h2 id="how-title">Found. Removed. <em>Verified.</em></h2>
+    </div>
+    <ol class="steps">
+      <li>
+        <span class="num">01</span>
+        <h3>Find</h3>
+        <p>Indian IDs are checked the way issuers do (Aadhaar's checksum, PAN's structure), alongside phone numbers, UPI IDs and cards. Scans and photos are read with OCR; faces, signatures, plates and QR codes are found in the pixels; speech is transcribed.</p>
+      </li>
+      <li>
+        <span class="num">02</span>
+        <h3>Remove</h3>
+        <p>Taken out of the file itself, not just covered: text deleted, pixels replaced, spoken numbers replaced with a tone. Hidden layers, old versions, comments and metadata such as GPS location go too.</p>
+      </li>
+      <li>
+        <span class="num">03</span>
+        <h3>Verify</h3>
+        <p>A second, independent reader checks the result before you get it. If anything that was removed can still be read, Unleak does not hand the file back.</p>
+      </li>
+    </ol>
+
+    <div class="section-head privacy-head" id="privacy">
+      <p class="eyebrow">// What happens to your file</p>
+      <h2>Nothing is <em>kept</em>.</h2>
+    </div>
+    <ul class="facts">
+      <li><h3>A sandbox with no network</h3><p>Your file is processed on this server only, in a locked-down sandbox, and encrypted while it waits.</p></li>
+      <li><h3>Deleted after download</h3><p>After you download the result, or after 15 to 30 minutes if you do not, it is deleted. No copies, no logs of names or addresses.</p></li>
+      <li><h3>Free and open source</h3><p>Anyone can read and check the code (AGPL-3.0). No account, no cookies, no trackers.</p></li>
+    </ul>
+  </div>
+</section>
+
+<footer class="foot">
+  <div class="wrap foot-inner">
+    <a class="brand" href="/"><img src="/favicon.svg" alt="" width="22" height="22"><span>Unleak</span></a>
+    <p>Remove personal data from a file, and check it is really gone. Free and open source.</p>
+  </div>
 </footer>
 </body>
 </html>

@@ -36,7 +36,8 @@ def test_the_page_and_its_files_are_served_with_strict_headers(settings):
     csp = page.headers["content-security-policy"]
     assert "default-src 'self'" in csp and "frame-ancestors 'none'" in csp
     assert page.headers["x-frame-options"] == "DENY" and page.headers["referrer-policy"] == "no-referrer"
-    for name, kind in (("/app.js", "javascript"), ("/style.css", "css"), ("/favicon.svg", "svg")):
+    for name, kind in (("/app.js", "javascript"), ("/style.css", "css"), ("/favicon.svg", "svg"),
+                       ("/noise.svg", "svg"), ("/fonts/inter-latin.woff2", "font")):
         r = c.get(name)
         assert r.status_code == 200 and kind in r.headers["content-type"]
     assert c.get("/v1/config").json()["max_upload_mb"] == settings.max_upload_mb
@@ -47,6 +48,8 @@ def test_no_inline_code_and_nothing_loaded_from_elsewhere():
     assert not re.search(r"<script(?![^>]*\bsrc=)", html)  # every script is a file of ours
     assert not re.search(r"\son\w+=", html)  # no inline event handlers
     for f in WEB.iterdir():
+        if f.suffix not in (".html", ".js", ".css", ".svg"):
+            continue
         text = f.read_text()
         assert not re.search(r"(src|href)=\"https?://", text), f.name
         assert "fetch(\"http" not in text and "fetch('http" not in text, f.name

@@ -250,7 +250,9 @@ third-party scripts), which works on phones:
   download an evidence report with a complaint template.
 
 It uses only the `/v1` API below, inserts nothing from the server as HTML, and
-is tested in a real browser in CI.
+is tested in a real browser in CI. Its fonts, Inter and Instrument Serif (SIL Open
+Font License, `src/unleak/web/fonts/`), are served with it, so the page loads
+nothing from anywhere else.
 
 ## Quick start
 
