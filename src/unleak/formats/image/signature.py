@@ -1,10 +1,11 @@
 """Handwritten signatures: a small YOLO detector run with ONNX Runtime.
 
 The model is Unleak's own, trained only on synthetic pages (``unleak.training.signatures``
-and ``notebooks/signature_train_kaggle.ipynb``), and pinned by SHA-256 like every other
-model. Until a pinned model is published, nothing is downloaded: signatures are not
-looked for and the job says so. An operator can point ``UNLEAK_SIGNATURE_MODEL`` at a
-model file of their own (an ONNX export of a one-class Ultralytics detector).
+and ``notebooks/signature_train_kaggle.ipynb``), published as a GitHub release and pinned
+by SHA-256 like every other model. ``unleak models --signatures`` fetches it (the
+container image has it); jobs never download it, and without it they say that signatures
+were not checked. An operator can point ``UNLEAK_SIGNATURE_MODEL`` at a model file of
+their own (an ONNX export of a one-class Ultralytics detector).
 """
 
 from __future__ import annotations
@@ -15,18 +16,25 @@ from pathlib import Path
 import numpy as np
 
 from unleak.core.contracts import EntityType
+from unleak.core.planner import MIN_CONFIDENCE
 from unleak.formats.image import models
 from unleak.formats.image.detect import Found, _box
 
 SPEC = models.ModelFile(
     "unleak-signature-v1.onnx",
     "https://github.com/shivemn/UnLeak/releases/download/signature-v1/unleak-signature-v1.onnx",
-    "",  # not published yet
+    # v1: YOLO11n, 80 epochs on 8,000 synthetic pages. On 800 unseen synthetic pages: 99.6% of
+    # signatures found, all of them at least 90% covered, 1% of unsigned pages flagged.
+    "6ba4a9af2fe9eded087258ba2b6bec7a08e9872b749cf0206ed7b681b820b9f1",
     "AGPL-3.0 (Unleak; trained with Ultralytics YOLO on synthetic data)",
 )
-MIN_SCORE = 0.4
-NOT_CHECKED = ("signatures not checked: no signature model is installed "
-               "(set UNLEAK_SIGNATURE_MODEL, or see docs/signatures.md)")
+# The planner redacts from its minimum confidence up: a lower score would report signatures
+# that are then left in.
+MIN_SCORE = MIN_CONFIDENCE
+NOT_CHECKED = ("signatures not checked: the signature model is not installed "
+               "(run `unleak models --signatures`)")
+
+_verified: dict[tuple, Path] = {}
 
 
 def _path(download: bool = False) -> Path | None:
@@ -35,10 +43,14 @@ def _path(download: bool = False) -> Path | None:
         return Path(own) if Path(own).is_file() else None
     if not SPEC.sha256:
         return None
+    key = (SPEC.sha256, str(models.model_dir()))
+    if key in _verified and _verified[key].is_file():
+        return _verified[key]  # hashed once per process, not for every image
     try:
-        return models.ensure("signature", download=download, spec=SPEC)
+        _verified[key] = models.ensure("signature", download=download, spec=SPEC)
     except models.ModelUnavailable:
         return None
+    return _verified[key]
 
 
 def fetch() -> Path:
@@ -116,6 +128,29 @@ def decode(out: np.ndarray, min_score: float, iou: float = 0.5) -> tuple[np.ndar
     return boxes[keep], scores[keep]
 
 
+# A signature is dark ink on fairly even, light paper. The model learned signatures only from
+# document pages, and in a photo (a face, a cat, a cup) it can take the whole picture for one;
+# measured on such photos, their boxes fail one of these, real signatures pass all three.
+PAPER_MIN_BRIGHTNESS = 140  # median grey level in the box (signatures: 166 and up)
+PAPER_MIN_SHARE = 0.45  # share of the box within 25 levels of that median (signatures: 0.59 and up)
+INK_MAX_SHARE = 0.45  # share of the box well darker than the paper (signatures: 0.36 at most)
+
+
+def ink_on_paper(img: np.ndarray, x0: float, y0: float, x1: float, y1: float) -> bool:
+    """Whether a box looks like ink on paper rather than part of a photograph."""
+    H, W = img.shape[:2]  # noqa: N806
+    a, b = max(0, int(x0)), max(0, int(y0))
+    c, d = min(W, int(np.ceil(x1))), min(H, int(np.ceil(y1)))
+    if c - a < 4 or d - b < 4:
+        return False
+    region = img[b:d, a:c]
+    grey = region.astype(np.float32).mean(axis=2) if region.ndim == 3 else region.astype(np.float32)
+    median = float(np.median(grey))
+    paper = float((np.abs(grey - median) < 25).mean())
+    ink = float((grey < median - 40).mean())
+    return median >= PAPER_MIN_BRIGHTNESS and paper >= PAPER_MIN_SHARE and ink <= INK_MAX_SHARE
+
+
 def signatures(img: np.ndarray, min_score: float = MIN_SCORE) -> list[Found] | None:
     """Signatures in an RGB image, in its pixel coordinates; ``None`` when no model is installed."""
     sess = _session()
@@ -132,6 +167,8 @@ def signatures(img: np.ndarray, min_score: float = MIN_SCORE) -> list[Found] | N
         bx0, by0, bx1, by1 = (x0 - px) / s, (y0 - py) / s, (x1 - px) / s, (y1 - py) / s
         inside = max(0.0, min(bx1, W) - max(bx0, 0)) * max(0.0, min(by1, H) - max(by0, 0))
         if inside < 0.6 * max((bx1 - bx0) * (by1 - by0), 1e-9):
+            continue
+        if not ink_on_paper(img, bx0, by0, bx1, by1):
             continue
         found.append(Found(EntityType.SIGNATURE, _box(x0 - px, y0 - py, x1 - px, y1 - py, s, 0.08, W, H),
                            round(float(score), 3), "unleak-signature", "signature"))

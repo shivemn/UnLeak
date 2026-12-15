@@ -28,8 +28,8 @@ jobs:
           path: |
             ~/.cache/unleak/models
             ~/.cache/unleak/fonts
-          key: models-${{ runner.arch }}-${{ hashFiles('src/unleak/formats/audio/speech.py', 'src/unleak/formats/image/models.py', 'src/unleak/core/pii/names.py', 'src/unleak/training/signatures.py') }}
-      - run: unleak models --speech --names
+          key: models-${{ runner.arch }}-${{ hashFiles('src/unleak/formats/audio/speech.py', 'src/unleak/formats/image/models.py', 'src/unleak/core/pii/names.py', 'src/unleak/training/signatures.py', 'src/unleak/formats/image/signature.py') }}
+      - run: unleak models --speech --names --signatures
       - run: ruff check src tests scripts
       # nsjail, for the sandbox tests (Ubuntu 24.04 restricts user namespaces by default).
       - name: Build nsjail
@@ -62,8 +62,8 @@ jobs:
           path: |
             ~/.cache/unleak/models
             ~/.cache/unleak/fonts
-          key: models-${{ runner.arch }}-${{ hashFiles('src/unleak/formats/audio/speech.py', 'src/unleak/formats/image/models.py', 'src/unleak/core/pii/names.py', 'src/unleak/training/signatures.py') }}
-      - run: unleak models --speech --names
+          key: models-${{ runner.arch }}-${{ hashFiles('src/unleak/formats/audio/speech.py', 'src/unleak/formats/image/models.py', 'src/unleak/core/pii/names.py', 'src/unleak/training/signatures.py', 'src/unleak/formats/image/signature.py') }}
+      - run: unleak models --speech --names --signatures
       - name: Benchmark
         run: taskset -c 0,1 python scripts/bench.py --markdown >> "$GITHUB_STEP_SUMMARY"
 

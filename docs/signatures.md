@@ -39,17 +39,37 @@ drawn with another seed. It reports:
 Synthetic scores are an upper bound: real signatures are more varied than any
 generator. Test on consented real samples before relying on it.
 
+## The published model (v1)
+
+YOLO11n, 80 epochs on 8,000 synthetic pages, exported to ONNX (10.7 MB), released
+as `signature-v1` on GitHub and pinned by SHA-256. On 800 synthetic pages drawn with
+another seed, through Unleak's own detector:
+
+| Score | v1 |
+| --- | --- |
+| `recall_iou50` | 99.6% |
+| `covered_90pct` | 100% |
+| `precision` | 99.7% |
+| `false_alarm_pages` | 1.0% (of 96 unsigned pages) |
+| CPU time per page | about 60 ms |
+
+The model never saw a photograph, and on photos (a face, a cat, a cup of coffee) it
+can take most of the picture for a signature. So a box is kept only where it looks
+like ink on paper: a light median (140 or more of 255), at least 45% of the box
+close to that median, and at most 45% of it dark ink. Every synthetic signature
+passes; none of the photos tried do. The cost is that signatures on dark paper or in
+very dim photos can be missed. A v2 trained with photographs as negatives would
+not need this as much.
+
 ## Installing it
 
-Until a model is published and its SHA-256 pinned in
-`src/unleak/formats/image/signature.py`, nothing is downloaded and every result
-that could contain a signature says *signatures not checked*.
+`unleak models --signatures` downloads and verifies it; the container image
+includes it. Jobs never download it: without it, every result that could contain
+a signature says *signatures not checked*.
 
-- **Published model:** once pinned, `unleak models --signatures` downloads and
-  verifies it (the container image can bake it in like the other models).
 - **Your own model:** set `UNLEAK_SIGNATURE_MODEL` to an ONNX file (a one-class
   Ultralytics detector exported at 640, with or without NMS built in). It is
   passed into the sandbox like the other model settings.
 
-To publish a trained model, attach `unleak-signature-v1.onnx` to a GitHub release
-tagged `signature-v1`, then pin the SHA-256 the notebook printed.
+To publish a newer model, attach it to a GitHub release, then pin its URL and the
+SHA-256 the notebook printed in `src/unleak/formats/image/signature.py`.

@@ -193,3 +193,47 @@ def test_training_data_is_labelled_and_reproducible(fonts, tmp_path):
                 assert cls == "0" and all(0 <= float(v) <= 1 for v in vals)
                 labelled += 1
     assert labelled >= 8
+
+
+# ---- the published model -----------------------------------------------------------------
+
+@pytest.fixture(scope="module")
+def real_model():
+    if not signature.available():
+        pytest.skip("the signature model is not installed (unleak models --signatures)")
+
+
+@pytest.mark.parametrize("name", ["astronaut", "chelsea", "coffee", "rocket"])
+def test_photos_have_no_signatures(real_model, name):
+    from skimage import data
+
+    assert signature.signatures(getattr(data, name)()) == []
+
+
+def test_a_hand_drawn_signature_is_found_and_removed(real_model):
+    img, (x0, y0, x1, y1) = _letter()
+    found = signature.signatures(np.asarray(img))
+    assert len(found) == 1 and found[0].confidence > 0.8
+    b = found[0].box
+    assert b.x0 <= x0 + 10 and b.x1 >= x1 - 10 and b.y0 <= y0 + 10 and b.y1 >= y1 - 10
+    buf = io.BytesIO()
+    img.save(buf, "PNG")
+    result = pipeline.remove(buf.getvalue())
+    assert _blue_left(np.asarray(Image.open(io.BytesIO(result.output)).convert("RGB"))) == 0
+    assert result.verify.clean
+
+
+def test_the_published_model_on_fresh_synthetic_pages(real_model, fonts):
+    from unleak.training import signatures as S  # noqa: N812
+
+    f = S.Fonts(fonts)
+    rng = np.random.default_rng(31337)
+    truths = hits = 0
+    for _ in range(40):
+        page, boxes = S.capture(rng, *S.page(rng, f))
+        found = signature.signatures(np.asarray(page))
+        for x0, y0, x1, y1 in boxes:
+            truths += 1
+            hits += any(max(0, min(x1, g.box.x1) - max(x0, g.box.x0)) * max(0, min(y1, g.box.y1) - max(y0, g.box.y0))
+                        > 0.5 * (x1 - x0) * (y1 - y0) for g in found)
+    assert truths >= 25 and hits >= 0.95 * truths

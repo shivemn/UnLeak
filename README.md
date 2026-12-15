@@ -86,8 +86,10 @@ redaction deletes the image pixels under them, whatever the image's encoding
 - **Detect small, edit big.** Detectors see a copy at most 1280 px on its long side
   and run in parallel; the edit happens at full resolution.
 - **Signatures** on cheques, forms, letters and ID cards are found by Unleak's own
-  small detector, trained only on synthetic pages ([docs/signatures.md](docs/signatures.md)).
-  Until its model is published, results say that signatures were not checked.
+  small detector, trained only on synthetic pages ([docs/signatures.md](docs/signatures.md)):
+  on 800 unseen synthetic pages it found 99.6% of signatures, and flagged 1% of
+  unsigned pages. A box is kept only where it looks like ink on light paper, so
+  photos (faces, pets, food) are not mistaken for signatures.
 
 ### Video
 
@@ -358,7 +360,7 @@ client -> Caddy (TLS, size limits, no access logs)
 | sdxl-vae-fp16-fix | Shield: the SDXL encoder (optional) | MIT |
 | Parakeet TDT 0.6B v2, int8 (sherpa-onnx export) | Speech recognition | CC BY 4.0 |
 | Zipformer, GigaSpeech (optional) | Speech recognition, faster | Apache-2.0 |
-| Unleak signature detector (YOLO11n, synthetic data) | Signatures (not published yet) | AGPL-3.0 |
+| Unleak signature detector v1 (YOLO11n, synthetic data) | Signatures | AGPL-3.0 |
 | GLiNER PII base v1.0 (Knowledgator), 8-bit ONNX | Names, addresses, organisations (`--names`) | Apache-2.0 |
 
 Downloaded once by `unleak models` (`--shield` for the encoders, `--speech`,
@@ -459,10 +461,10 @@ repository.
   back as 8-bit SDR. Only the first video stream is kept.
 - Images: number plates use a stopgap open model (open-image-models, YOLOv9 tiny),
   and screenshot avatars are found with circle detection.
-- Signatures: the detector is trained in `notebooks/signature_train_kaggle.ipynb`
-  but not yet published, so signatures are not detected out of the box (results
-  say so). It learns only from synthetic pages; its scores on real signatures are
-  not measured yet.
+- Signatures: the detector learned only from synthetic pages; its scores on real
+  signatures are not measured yet. Signatures on dark or coloured paper, or in
+  dimly lit photos, can be missed (a box is kept only where it looks like ink on
+  light paper). Review mode shows what was found.
 - Images: text much smaller than about 1/100 of the image's long side can be
   missed by OCR at 1280 px. Review mode shows what was found before anything is
   applied.
