@@ -1,21 +1,21 @@
 /* Fonts are served from here (SIL Open Font License: fonts/OFL-*.txt). */
 @font-face {
   font-family: "Inter";
-  src: url("/fonts/inter-latin.woff2") format("woff2");
+  src: url("fonts/inter-latin.woff2") format("woff2");
   font-weight: 300 600;
   font-style: normal;
   font-display: swap;
 }
 @font-face {
   font-family: "Instrument Serif";
-  src: url("/fonts/instrument-serif-latin.woff2") format("woff2");
+  src: url("fonts/instrument-serif-latin.woff2") format("woff2");
   font-weight: 400;
   font-style: normal;
   font-display: swap;
 }
 @font-face {
   font-family: "Instrument Serif";
-  src: url("/fonts/instrument-serif-italic-latin.woff2") format("woff2");
+  src: url("fonts/instrument-serif-italic-latin.woff2") format("woff2");
   font-weight: 400;
   font-style: italic;
   font-display: swap;
@@ -143,7 +143,7 @@ small { color: var(--muted); font-size: .85em; }
   background: radial-gradient(70% 60% at 50% 100%, rgba(140, 180, 255, .16), transparent 70%),
               linear-gradient(180deg, transparent, rgba(17, 17, 19, .85) 70%, var(--ink));
 }
-.grain { position: absolute; inset: 0; background-image: url("/noise.svg"); background-size: 220px;
+.grain { position: absolute; inset: 0; background-image: url("noise.svg"); background-size: 220px;
          opacity: .14; mix-blend-mode: overlay; }
 @keyframes drift { from { transform: skewX(-18deg) translateX(-3%); } to { transform: skewX(-14deg) translateX(4%); } }
 
