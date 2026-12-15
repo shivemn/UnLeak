@@ -38,6 +38,15 @@ def max_seconds() -> float:
     return float(os.environ.get("UNLEAK_VIDEO_MAX_SECONDS", "600"))
 
 
+MAX_FRAME_PIXELS = 3840 * 2160  # 4K
+MAX_FPS = 240  # with max_seconds, a bound on frames whatever the container claims
+
+
+def _check_frame(width: int, height: int) -> None:
+    if width * height > MAX_FRAME_PIXELS:
+        raise VideoError("video larger than 4K")
+
+
 @dataclass
 class Info:
     width: int  # displayed (rotation applied)
@@ -65,11 +74,20 @@ def probe(path: str) -> Info:
         if not c.streams.video:
             raise VideoError("no video stream")
         v = c.streams.video[0]
-        frames, rotation = 0, 0
+        if v.codec_context is None:
+            raise VideoError("the video's codec could not be opened")
+        _check_frame(v.codec_context.width, v.codec_context.height)
+        frames, rotation, limit = 0, 0, max_seconds()
+        # The container's duration and size can lie: count and measure what is decoded.
         for frame in c.decode(v):
             if frames == 0:
                 rotation = int(frame.rotation or 0) % 360
             frames += 1
+            _check_frame(frame.width, frame.height)
+            if frames > limit * MAX_FPS or (frame.time is not None and frame.time > limit + 1):
+                raise VideoError(f"video longer than {limit:.0f} s")
+        if frames == 0:
+            raise VideoError("no frame of the video could be decoded")
         cc = v.codec_context
         w, h = (cc.height, cc.width) if rotation in (90, 270) else (cc.width, cc.height)
         duration = float(c.duration / 1_000_000) if c.duration else (
@@ -195,6 +213,8 @@ def rewrite(src: str, dst: str, kind: FileKind, paint: Callable[[int, np.ndarray
                 elif aout is not None and packet.dts is not None:
                     packet.stream = aout
                     out.mux(packet)
+            if index == 0:
+                raise VideoError("no frame of the video could be decoded")
             for p in vout.encode():
                 out.mux(p)
             if sound is not None:

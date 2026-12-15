@@ -26,6 +26,7 @@ import sys
 from pathlib import Path
 
 from unleak.core.contracts import TaskMessage
+from unleak.service.worker import CHILD_ENV
 
 # Passed into the jail as they are; nothing else from the worker's environment is.
 _ENV = ("UNLEAK_SCRATCH_ROOT", "UNLEAK_MODEL_DIR", "UNLEAK_OFFLINE", "UNLEAK_TRACE_SECRET",
@@ -95,7 +96,7 @@ def command(task: TaskMessage, settings, memory_mb: int, cpu_s: int, wall_s: flo
             cmd += ["--bindmount_ro", f"{prefix}:{prefix}"]
     env = {k: os.environ[k] for k in _ENV if k in os.environ}
     env.update(UNLEAK_SCRATCH_ROOT=str(root), UNLEAK_TMPDIR=JAIL_TMP, HOME=JAIL_TMP, OMP_NUM_THREADS=str(threads),
-               OPENBLAS_NUM_THREADS=str(threads), MKL_NUM_THREADS=str(threads))
+               OPENBLAS_NUM_THREADS=str(threads), MKL_NUM_THREADS=str(threads), **CHILD_ENV)
     for k, v in sorted(env.items()):
         cmd += ["--env", f"{k}={v}"]
     return [*cmd, "--", sys.executable, "-m", "unleak.service.jail"]
@@ -104,8 +105,15 @@ def command(task: TaskMessage, settings, memory_mb: int, cpu_s: int, wall_s: flo
 def run(task: TaskMessage, key: bytes | None, settings, memory_mb: int, cpu_s: int, wall_s: float,
         threads: int = 1) -> None:
     payload = json.dumps({"task": task.model_dump(mode="json"), "key": key.hex() if key else None}).encode()
-    proc = subprocess.run(command(task, settings, memory_mb, cpu_s, wall_s, threads),  # noqa: S603 - fixed argv
-                          input=payload, capture_output=True, timeout=wall_s + 30, check=False)
+    from unleak.service.worker import _LIMIT_CODES, StageLimit
+
+    try:
+        proc = subprocess.run(command(task, settings, memory_mb, cpu_s, wall_s, threads),  # noqa: S603 - fixed argv
+                              input=payload, capture_output=True, timeout=wall_s + 30, check=False)
+    except subprocess.TimeoutExpired as exc:
+        raise StageLimit(f"stage {task.stage} exceeded {wall_s:.0f} s in the sandbox") from exc
+    if proc.returncode in _LIMIT_CODES:
+        raise StageLimit(f"stage {task.stage} was stopped by its limits ({proc.returncode})")
     if proc.returncode != 0:
         tail = proc.stderr.decode("utf-8", "replace").strip().splitlines()[-1:] or [""]
         raise RuntimeError(f"stage {task.stage} exited with {proc.returncode} in the sandbox: {tail[0][:200]}")

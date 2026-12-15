@@ -246,15 +246,35 @@ def _length_leaks(page: pymupdf.Page, overlays) -> list[Finding]:
     return findings
 
 
+MAX_REVISIONS = 50  # earlier revisions read; each is a whole PDF to open
+
+
+def check_pages(doc: pymupdf.Document) -> pymupdf.Document:
+    """Refuse a PDF with more pages than one job may read (a few bytes can declare 100,000)."""
+    from unleak.core.guard import UnreadableFile, max_pdf_pages
+
+    if doc.page_count > max_pdf_pages():
+        n = doc.page_count
+        doc.close()
+        raise UnreadableFile(f"PDF with {n} pages: the limit is {max_pdf_pages()}")
+    return doc
+
+
 def _audit_revisions(data: bytes, final_words: set[str]) -> list[Finding]:
     ends = [m.end() for m in re.finditer(rb"%%EOF[\r\n]*", data)]
     if len(ends) <= 1:
         return []
     findings = []
+    if len(ends) - 1 > MAX_REVISIONS:
+        findings.append(Finding(
+            type=FindingType.PREVIOUS_REVISION, severity=Severity.HIGH, location=Location(part="file"),
+            detail=f"{len(ends) - 1} earlier revisions kept by incremental saves: only the last "
+                   f"{MAX_REVISIONS} were checked, the others may hold removed text",
+        ))
     lost: set[str] = set()
-    for end in ends[:-1]:
+    for end in ends[-1 - MAX_REVISIONS:-1]:
         try:
-            with pymupdf.open(stream=data[:end], filetype="pdf") as old:
+            with check_pages(pymupdf.open(stream=data[:end], filetype="pdf")) as old:
                 for p in old:
                     lost |= {w[4] for w in p.get_text("words")} - final_words
         except Exception:  # noqa: S112 - a damaged old revision cannot leak more than it shows
@@ -381,7 +401,7 @@ def _audit_scan(page: pymupdf.Page, secrets: list[str], pii_severity: Severity,
 
 def audit_pdf(data: bytes, secrets: list[str] | None = None, pii_severity: Severity = Severity.INFO) -> VerifyReport:
     findings: list[Finding] = []
-    with pymupdf.open(stream=data, filetype="pdf") as doc, pikepdf.open(_bio(data)) as pk:
+    with check_pages(pymupdf.open(stream=data, filetype="pdf")) as doc, pikepdf.open(_bio(data)) as pk:
         final_words: set[str] = set()
         for page in doc:
             overlays = _overlays(page)

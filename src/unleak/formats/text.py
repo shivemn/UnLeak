@@ -6,6 +6,7 @@ import codecs
 import re
 
 from unleak.core.contracts import (
+    Detection,
     FileKind,
     Finding,
     FindingType,
@@ -66,6 +67,28 @@ def text_findings(text: str, part: str, secrets: list[str]) -> list[Finding]:
     return findings
 
 
+MAX_VALUES = 500  # values looked for again; beyond that, Verify alone stands guard
+
+
+def everywhere(text: str, part: str, found: list[Detection], values: dict[str, Detection]) -> list[Detection]:
+    """Detections for every other place in ``text`` where a value already found appears,
+    matched the way Verify looks for leftovers. A value glued to its neighbours
+    ("rahul.s@okaxis4F", "432ABCPE1234F") escapes the detectors, which need a boundary, but
+    not Verify: without this the job would fail on a value Unleak already knew."""
+    if len(values) > MAX_VALUES:
+        return []
+    taken = [(d.location.start, d.location.end) for d in found if d.location.part == part]
+    extra = []
+    for value, like in values.items():
+        for s, e in wordmatch.find_anywhere(value, text):
+            if any(s < te and ts < e for ts, te in taken):
+                continue
+            taken.append((s, e))
+            extra.append(like.model_copy(update={"location": like.location.model_copy(
+                update={"part": part, "start": s, "end": e, "box": None})}))
+    return extra
+
+
 class TextAdapter:
     def __init__(self, kind: FileKind):
         self.kind = kind
@@ -73,6 +96,7 @@ class TextAdapter:
     def detect(self, data: bytes, options: JobOptions) -> DetectResult:
         text, _, _ = decode(data)
         dets = detect_text(text, "text", options.entities, use_ner=options.use_ner)
+        dets += everywhere(text, "text", dets, {text[d.location.start:d.location.end]: d for d in dets})
         return DetectResult(dets, [text[d.location.start : d.location.end] for d in dets])
 
     def apply(self, data: bytes, plan: Plan) -> bytes:

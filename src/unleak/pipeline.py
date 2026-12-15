@@ -25,6 +25,7 @@ from unleak.core.contracts import (
     Severity,
     VerifyReport,
 )
+from unleak.core.guard import reading
 from unleak.core.planner import build_plan, extend_plan
 from unleak.core.sniff import sniff
 from unleak.formats.base import get_adapter
@@ -69,17 +70,18 @@ def detect(data: bytes, options: JobOptions | None = None) -> DetectOutcome:
     options = options or JobOptions()
     kind = sniff(data)
     adapter = get_adapter(kind)
-    if options.use_ner:
-        from unleak.core.pii.engine import one_document
+    with reading(kind):
+        if options.use_ner:
+            from unleak.core.pii.engine import one_document
 
-        # A name the model noticed only in a later part is looked for again in the parts read
-        # before it: a second pass, needed only then, with the model's answers cached.
-        with one_document() as seen:
-            found = adapter.detect(data, options)
-            if seen.again:
+            # A name the model noticed only in a later part is looked for again in the parts read
+            # before it: a second pass, needed only then, with the model's answers cached.
+            with one_document() as seen:
                 found = adapter.detect(data, options)
-    else:
-        found = adapter.detect(data, options)
+                if seen.again:
+                    found = adapter.detect(data, options)
+        else:
+            found = adapter.detect(data, options)
     partial = options.partial_aadhaar or options.image_mode is ImageMode.ID_COPY
     plan = build_plan(kind, found.detections, entities=options.entities,
                       partial_aadhaar=partial, blur_faces=options.blur_faces)
@@ -143,6 +145,12 @@ def apply_and_verify(
     data: bytes, kind: FileKind, plan: Plan, secrets: list[str],
     kept: frozenset[str] = frozenset(),
 ) -> tuple[bytes, Plan, VerifyReport]:
+    with reading(kind):
+        return _apply_and_verify(data, kind, plan, secrets, kept)
+
+
+def _apply_and_verify(data: bytes, kind: FileKind, plan: Plan, secrets: list[str],
+                      kept: frozenset[str]) -> tuple[bytes, Plan, VerifyReport]:
     adapter = get_adapter(kind)
     output = adapter.apply(data, plan)
     report = _respect_kept(adapter.verify(output, secrets), kept)
@@ -176,7 +184,8 @@ def remove(data: bytes, options: JobOptions | None = None, plan: Plan | None = N
     t2 = time.perf_counter()
     adapter = get_adapter(outcome.kind)
     if hasattr(adapter, "quality"):
-        quality = adapter.quality(data, output, final_plan)
+        with reading(outcome.kind):
+            quality = adapter.quality(data, output, final_plan)
     else:
         quality = QualityReport(notes=("structure-preserving edit; untouched content copied",))
     timings = {"detect": (t1 - t0) * 1000, "apply_verify": (t2 - t1) * 1000}
@@ -239,7 +248,8 @@ def audit(data: bytes) -> VerifyReport:
     INFO: the author may have meant to leave it, and it is not a failed redaction.
     """
     kind = sniff(data)
-    report = get_adapter(kind).verify(data, [])
+    with reading(kind):
+        report = get_adapter(kind).verify(data, [])
     findings = tuple(
         f.model_copy(update={"severity": Severity.INFO})
         if f.type is FindingType.REMAINING_PII and f.severity is Severity.MEDIUM else f
@@ -251,4 +261,5 @@ def audit(data: bytes) -> VerifyReport:
 def audit_with(data: bytes, secrets: list[str]) -> VerifyReport:
     """Verify an output against values known to have been redacted from it."""
     kind = sniff(data)
-    return get_adapter(kind).verify(data, secrets)
+    with reading(kind):
+        return get_adapter(kind).verify(data, secrets)

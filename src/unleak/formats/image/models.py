@@ -14,6 +14,8 @@ import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 
+from unleak.core.guard import ServerProblem
+
 
 @dataclass(frozen=True)
 class ModelFile:
@@ -44,8 +46,8 @@ MODELS: dict[str, ModelFile] = {
 DOWNLOAD_ATTEMPTS = 4
 
 
-class ModelUnavailable(RuntimeError):
-    pass
+class ModelUnavailable(ServerProblem):
+    """A model file is missing and could not be downloaded."""
 
 
 def model_dir() -> Path:

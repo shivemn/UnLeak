@@ -47,6 +47,7 @@ _PARSER = etree.XMLParser(resolve_entities=False, no_network=True, huge_tree=Fal
 
 MAX_PARTS = 5000
 MAX_UNCOMPRESSED = 512 * 1024 * 1024
+_TOO_BIG = f"Office file that expands beyond {MAX_UNCOMPRESSED >> 20} MB (a zip bomb?)"
 
 
 def parse_xml(data: bytes) -> etree._Element:
@@ -64,13 +65,28 @@ class Package:
 
     @classmethod
     def read(cls, data: bytes) -> Package:
+        from unleak.core.guard import UnreadableFile
+
         with zipfile.ZipFile(io.BytesIO(data)) as zf:
             infos = zf.infolist()
             if len(infos) > MAX_PARTS:
-                raise ValueError("too many parts in package")
+                raise UnreadableFile(f"Office file with more than {MAX_PARTS} parts")
             if sum(i.file_size for i in infos) > MAX_UNCOMPRESSED:
-                raise ValueError("package expands beyond the size limit (zip bomb?)")
-            parts = {i.filename: zf.read(i.filename) for i in infos}
+                raise UnreadableFile(_TOO_BIG)
+            if len({i.filename for i in infos}) != len(infos):
+                raise UnreadableFile("Office file with two parts of the same name")
+            # The sizes above are what the zip says. Count what actually comes out, in
+            # chunks, so a zip that understates its sizes cannot inflate past the limit.
+            parts, total = {}, 0
+            for info in infos:
+                chunks = []
+                with zf.open(info) as f:
+                    while chunk := f.read(1 << 20):
+                        total += len(chunk)
+                        if total > MAX_UNCOMPRESSED:
+                            raise UnreadableFile(_TOO_BIG)
+                        chunks.append(chunk)
+                parts[info.filename] = b"".join(chunks)
         return cls(infos, parts)
 
     def write(self) -> bytes:

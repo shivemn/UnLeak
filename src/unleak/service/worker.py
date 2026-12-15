@@ -21,6 +21,25 @@ from unleak.service.queue import Delivery, StreamQueue
 
 log = logging.getLogger("unleak.worker")
 
+# A child killed for running out of CPU time (RLIMIT_CPU sends SIGXCPU, then SIGKILL).
+# nsjail reports a signal as 128 + its number.
+_LIMIT_SIGNALS = {signal.SIGXCPU, signal.SIGKILL}
+_LIMIT_CODES = {-s for s in _LIMIT_SIGNALS} | {128 + s for s in _LIMIT_SIGNALS}
+
+
+# glibc gives each thread its own malloc arena and reserves 64 MB of address space for
+# each. The memory limit is on address space (RLIMIT_AS), so with the detectors' threads
+# these reservations alone took 2.4 GB of a 4 GB limit; two arenas take about 1.1 GB.
+# Read when a process starts, so it is set in the environment a stage starts with.
+CHILD_ENV = {"MALLOC_ARENA_MAX": "2"}
+
+
+class StageLimit(RuntimeError):
+    """A stage ran out of its time or CPU limit. The same file would do the same again,
+    so the job fails at once instead of being retried."""
+
+    MESSAGE = "the file needs more time or memory than this server allows for one job"
+
 
 def _limit(memory_mb: int, cpu_s: int, threads: int = 1) -> None:
     try:
@@ -60,12 +79,15 @@ def run_isolated(task: TaskMessage, key: bytes | None, memory_mb: int, cpu_s: in
     ctx = mp.get_context("spawn")
     # The key travels through the process pipe, never on a command line or in the environment.
     proc = ctx.Process(target=_child, args=(task.model_dump_json(), key, memory_mb, cpu_s, threads))
+    os.environ.update(CHILD_ENV)  # a spawned child starts with this process's environment
     proc.start()
     proc.join(wall_s)
     if proc.is_alive():
         proc.kill()
         proc.join()
-        raise TimeoutError(f"stage {task.stage} exceeded {wall_s:.0f} s")
+        raise StageLimit(f"stage {task.stage} exceeded {wall_s:.0f} s")
+    if proc.exitcode in _LIMIT_CODES:
+        raise StageLimit(f"stage {task.stage} was stopped by its limits ({proc.exitcode})")
     if proc.exitcode != 0:
         raise RuntimeError(f"stage {task.stage} exited with {proc.exitcode}")
 
@@ -143,6 +165,10 @@ def process(service, queue: StreamQueue, d: Delivery, isolate: bool, settings) -
         else:
             service.handle(d.task)
         queue.ack(d)
+    except StageLimit as exc:
+        log.warning("job %s stage %s hit its limits: %s", d.task.job_id, d.task.stage, exc)
+        queue.dead_letter(d, "StageLimit")
+        service.fail(d.task.job_id, StageLimit.MESSAGE)
     except Exception as exc:  # noqa: BLE001 - any stage failure is retried, then dead-lettered
         log.warning("job %s stage %s failed: %s", d.task.job_id, d.task.stage, type(exc).__name__)
         if queue.exhausted(d):

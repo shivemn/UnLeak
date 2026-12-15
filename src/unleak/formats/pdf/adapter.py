@@ -20,7 +20,7 @@ from unleak.core.contracts import (
 from unleak.core.pii.engine import detect_text
 from unleak.formats.base import DetectResult, register
 from unleak.formats.pdf import scan
-from unleak.formats.pdf.audit import _overlays, audit_pdf
+from unleak.formats.pdf.audit import _overlays, audit_pdf, check_pages
 from unleak.formats.pdf.sanitise import save_clean, strip_document, strip_scripts
 from unleak.formats.pdf.textlayer import page_of, page_text, part_name
 
@@ -33,7 +33,7 @@ def _open(data: bytes) -> pymupdf.Document:
     if doc.needs_pass:
         doc.close()
         raise ValueError("password-protected PDFs are not supported")
-    return doc
+    return check_pages(doc)
 
 
 class PdfAdapter:

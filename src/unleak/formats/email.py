@@ -24,7 +24,7 @@ from unleak.core.contracts import (
 from unleak.core.pii.engine import detect_text
 from unleak.core.sniff import UnsupportedFile, sniff
 from unleak.formats.base import DetectResult, register
-from unleak.formats.text import redact_spans, text_findings
+from unleak.formats.text import everywhere, redact_spans, text_findings
 
 _TEXT_HEADERS = ("From", "To", "Cc", "Bcc", "Reply-To", "Subject", "Sender")
 # Headers that reveal the sender's network path and software.
@@ -38,8 +38,32 @@ _STRUCTURE_HEADERS = {"content-type", "content-transfer-encoding", "mime-version
                       "in-reply-to", "references", "date"}
 
 
+MAX_DEPTH = 30  # parts inside parts: real mail rarely goes past five
+MAX_PARTS = 1000
+
+
 def _parse(data: bytes) -> EmailMessage:
-    return BytesParser(policy=policy.default).parsebytes(data)  # type: ignore[return-value]
+    msg = BytesParser(policy=policy.default).parsebytes(data)
+    _check_nesting(msg)
+    return msg  # type: ignore[return-value]
+
+
+def _check_nesting(msg) -> None:
+    """Refuse mail nested too deeply or split into too many parts, before anything walks it
+    (the standard library walks parts recursively)."""
+    from unleak.core.guard import UnreadableFile
+
+    stack, count = [(msg, 0)], 0
+    while stack:
+        part, depth = stack.pop()
+        count += 1
+        if depth > MAX_DEPTH:
+            raise UnreadableFile(f"email nested more than {MAX_DEPTH} levels deep")
+        if count > MAX_PARTS:
+            raise UnreadableFile(f"email with more than {MAX_PARTS} parts")
+        if part.is_multipart():
+            payload = part.get_payload()
+            stack += [(p, depth + 1) for p in (payload if isinstance(payload, list) else [payload])]
 
 
 def _leaves(msg: EmailMessage) -> list[tuple[int, EmailMessage]]:
@@ -64,9 +88,11 @@ class EmailAdapter:
 
         msg = _parse(data)
         detections, secrets = [], []
+        texts: list[tuple[str, str]] = []  # (part, text) of every header and body read
         for name in _TEXT_HEADERS:
             for j, value in enumerate(msg.get_all(name, [])):
                 text = str(value)
+                texts.append((f"header:{name}:{j}", text))
                 for det in detect_text(text, f"header:{name}:{j}", options.entities):
                     secrets.append(text[det.location.start : det.location.end])
                     detections.append(det)
@@ -82,9 +108,18 @@ class EmailAdapter:
                     update={"part": f"attachment:{i}/{d.location.part}"})}) for d in nested.detections]
             elif part.get_content_maintype() == "text":
                 body = part.get_content()
+                texts.append((f"body:{i}", body))
                 for det in detect_text(body, f"body:{i}", options.entities, use_ner=options.use_ner):
                     secrets.append(body[det.location.start : det.location.end])
                     detections.append(det)
+        # A value found in one header or body is removed wherever else it appears, as Verify
+        # looks for it in all of them.
+        values = {s: d for s, d in zip(secrets, detections, strict=True)
+                  if not d.location.part.startswith("attachment:")}
+        for part_name, text in texts:
+            for det in everywhere(text, part_name, detections, values):
+                secrets.append(text[det.location.start : det.location.end])
+                detections.append(det)
         return DetectResult(detections, secrets)
 
     def apply(self, data: bytes, plan: Plan) -> bytes:

@@ -17,9 +17,13 @@ import numpy as np
 from PIL import Image
 
 from unleak.core.contracts import Box, FileKind
+from unleak.core.guard import MAX_PIXELS, MAX_TOTAL_PIXELS, UnreadableFile, check_picture
 from unleak.core.sniff import UnsupportedFile
 
-Image.MAX_IMAGE_PIXELS = 200_000_000  # ~14k x 14k; larger is refused as a decompression bomb
+# A backstop for every other Pillow decode: Pillow refuses above twice this, so above MAX_PIXELS.
+# ``check_size`` is the real check, made on the header before anything is decoded.
+Image.MAX_IMAGE_PIXELS = MAX_PIXELS // 2
+MAX_TIFF_PAGES = 200
 
 ORIENTATION_TAG = 0x0112
 
@@ -60,7 +64,58 @@ def _from_pil(im: Image.Image) -> np.ndarray:
     return np.asarray(im.convert("RGB"))
 
 
+_PNG_CHANNELS = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}
+
+
+def check_size(data: bytes, kind: FileKind) -> int:
+    """Refuse a picture too large to decode, from its header alone; returns its pixel count
+    (every page of a TIFF together). Decoders do not all respect Pillow's limit (OpenCV reads
+    a gigapixel PNG), so this runs before any of them."""
+    what = f"{kind.value.upper()} image"
+    if kind is FileKind.PNG:
+        if len(data) < 33 or data[12:16] != b"IHDR":
+            raise UnreadableFile("PNG without an image header")
+        width, height, depth, color = struct.unpack(">IIBB", data[16:26])
+        return check_picture(width, height, _PNG_CHANNELS.get(color, 4), 2 if depth == 16 else 1, what)
+    if kind is FileKind.TIFF:
+        import tifffile
+
+        try:
+            with tifffile.TiffFile(io.BytesIO(data)) as tf:
+                if len(tf.pages) > MAX_TIFF_PAGES:
+                    raise UnreadableFile(f"TIFF with more than {MAX_TIFF_PAGES} pages")
+                total = 0
+                for page in tf.pages:
+                    bits = page.bitspersample  # a tuple when the channels differ
+                    bits = max(bits) if isinstance(bits, (tuple, list)) else bits
+                    total += check_picture(int(page.imagewidth), int(page.imagelength),
+                                           int(page.samplesperpixel), max(1, int(bits) // 8), what)
+                    if total > MAX_TOTAL_PIXELS:
+                        raise UnreadableFile(f"TIFF pages together are too large: over "
+                                             f"{MAX_TOTAL_PIXELS // 1_000_000} megapixels")
+                return total
+        except UnsupportedFile:
+            raise
+        except Exception as exc:  # noqa: BLE001 - a header tifffile cannot read
+            raise UnreadableFile(f"could not read the TIFF header ({type(exc).__name__})") from exc
+    if kind is FileKind.HEIC:
+        import pillow_heif
+
+        pillow_heif.register_heif_opener()
+    try:
+        with Image.open(io.BytesIO(data)) as im:
+            width, height = im.size
+            channels = len(im.getbands())
+            depth = 2 if im.mode.startswith("I;16") else 1
+    except Image.DecompressionBombError as exc:
+        raise UnreadableFile(f"{what} is too large (over {MAX_PIXELS // 1_000_000} megapixels)") from exc
+    except Exception as exc:  # noqa: BLE001
+        raise UnreadableFile(f"could not read the {what} header ({type(exc).__name__})") from exc
+    return check_picture(width, height, channels, depth, what)
+
+
 def decode(data: bytes, kind: FileKind) -> Raster:
+    check_size(data, kind)
     try:
         if kind is FileKind.HEIC:
             import pillow_heif

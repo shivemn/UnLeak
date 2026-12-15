@@ -71,7 +71,7 @@ def _ooxml_kind(data: bytes) -> FileKind | None:
     try:
         with zipfile.ZipFile(BytesIO(data)) as zf:
             names = set(zf.namelist())
-    except zipfile.BadZipFile:
+    except Exception:  # noqa: BLE001 - any zip the zipfile module cannot list is not a usable Office file
         return None
     for marker, kind in _OOXML_MARKERS.items():
         if marker in names:

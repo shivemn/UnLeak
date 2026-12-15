@@ -12,8 +12,7 @@ import io
 
 from unleak.core.contracts import FileKind
 from unleak.core.sniff import UnsupportedFile
-
-MAX_PAGES = 200
+from unleak.formats.image.raster import check_size
 
 
 def count(data: bytes) -> int:
@@ -41,10 +40,9 @@ def split(data: bytes) -> list[bytes]:
 
     from unleak.formats.image.raster import Raster, write_tiff_page
 
+    check_size(data, FileKind.TIFF)  # every page, and all of them together, before decoding any
     pages = []
     with tifffile.TiffFile(io.BytesIO(data)) as tf:
-        if len(tf.pages) > MAX_PAGES:
-            raise UnsupportedFile(f"TIFF with more than {MAX_PAGES} pages")
         for page in tf.pages:
             try:
                 arr = page.asarray()

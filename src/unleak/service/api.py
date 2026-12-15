@@ -112,6 +112,12 @@ def _rate_limited(request: Request) -> bool:
     return True
 
 
+
+def _refused(exc: ValueError) -> HTTPException:
+    """A format Unleak does not take: 415. One it takes but could not read (damaged, too
+    large, password-protected): 422."""
+    return HTTPException(415 if type(exc) is UnsupportedFile else 422, str(exc)[:300])
+
 def create_app(settings: Settings | None = None, service: JobService | None = None) -> FastAPI:
     settings = settings or Settings()
     service = service or build_service(settings)
@@ -187,8 +193,8 @@ def create_app(settings: Settings | None = None, service: JobService | None = No
                     result.output, result.receipt = out, rec
             else:
                 result = pipeline.remove(data, options)
-        except UnsupportedFile as exc:
-            raise HTTPException(415, str(exc)) from exc
+        except ValueError as exc:  # UnsupportedFile, a damaged file, or another refusal
+            raise _refused(exc) from exc
         except pipeline.LeakRemains as exc:
             metrics["leak_remains"] += 1
             return JSONResponse({"detail": "verification found leaks after redaction",
@@ -302,8 +308,8 @@ def create_app(settings: Settings | None = None, service: JobService | None = No
         data = await _read(file)
         try:
             rep = pipeline.audit(data)
-        except UnsupportedFile as exc:
-            raise HTTPException(415, str(exc)) from exc
+        except ValueError as exc:  # UnsupportedFile, a damaged file, or another refusal
+            raise _refused(exc) from exc
         return {"leaks": rep.leak_count, "clean": rep.clean, **rep.model_dump(mode="json")}
 
     # ---- Shield --------------------------------------------------------------
@@ -355,8 +361,8 @@ def create_app(settings: Settings | None = None, service: JobService | None = No
         try:
             marked = trace_core.mark(data, service.keyring, recipient=(recipient or "")[:120] or None,
                                      purpose=purpose[:200], label_sha256=label_sha256)
-        except UnsupportedFile as exc:
-            raise HTTPException(415, str(exc)) from exc
+        except ValueError as exc:  # UnsupportedFile, a damaged file, or another refusal
+            raise _refused(exc) from exc
         except trace_core.TraceError as exc:
             raise HTTPException(422, str(exc)) from exc
         metrics["trace_marked"] += 1
@@ -383,8 +389,8 @@ def create_app(settings: Settings | None = None, service: JobService | None = No
         data = await _read(file)
         try:
             result = trace_core.read(data, service.keyring)
-        except UnsupportedFile as exc:
-            raise HTTPException(415, str(exc)) from exc
+        except ValueError as exc:  # UnsupportedFile, a damaged file, or another refusal
+            raise _refused(exc) from exc
         out = result.as_dict()
         hit = trace_core.match(result, _receipts(receipt))
         if hit:
@@ -405,8 +411,8 @@ def create_app(settings: Settings | None = None, service: JobService | None = No
         data = await _read(file)
         try:
             result = trace_core.read(data, service.keyring)
-        except UnsupportedFile as exc:
-            raise HTTPException(415, str(exc)) from exc
+        except ValueError as exc:  # UnsupportedFile, a damaged file, or another refusal
+            raise _refused(exc) from exc
         hit = trace_core.match(result, _receipts(receipt))
         case = takedown.Case(platform=platform[:120], content_url=content_url[:500], complainant=complainant[:120],
                              contact=contact[:120], intimate=intimate)

@@ -48,3 +48,16 @@ def still_there(value: str, text: str, hay: str, squash, min_len: int = 4) -> bo
         return present(value, text)
     v = squash(value)
     return len(v) >= min_len and v in hay
+
+
+def find_anywhere(value: str, text: str, min_len: int = 4) -> list[tuple[int, int]]:
+    """Every place ``still_there`` would find ``value`` (with the usual squashing: spaces and
+    hyphens dropped, any case): words as whole words, anything else anywhere, even glued to
+    the next word ("rahul.s@okaxis4F"), where the detector, which needs a boundary, misses it."""
+    if wordlike(value):
+        return find(value, text)
+    chars = [c for c in value if not c.isspace() and c != "-"]
+    if len(chars) < min_len:
+        return []
+    rx = re.compile(r"[\s\-]*".join(re.escape(c) for c in chars), re.IGNORECASE)
+    return [(m.start(), m.end()) for m in rx.finditer(text)]

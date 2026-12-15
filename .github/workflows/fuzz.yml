@@ -1,0 +1,51 @@
+name: fuzz
+
+# A longer round of broken and hostile files than the test suite's short one, with a new
+# random seed each week. Files that crash, hang, run out of memory or hit a bug are kept
+# as an artifact; the seed is in the summary, so a round can be replayed exactly.
+on:
+  schedule:
+    - cron: "17 3 * * 1"  # Mondays, 03:17 UTC
+  workflow_dispatch:
+    inputs:
+      cases:
+        description: "mutated files per format"
+        default: "150"
+      seed:
+        description: "random seed (empty: the run number)"
+        default: ""
+
+jobs:
+  fuzz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -e ".[server,dev]"
+      - uses: actions/cache@v5
+        with:
+          path: ~/.cache/unleak/models
+          key: fuzz-models-${{ runner.arch }}-${{ hashFiles('src/unleak/formats/audio/speech.py', 'src/unleak/formats/image/models.py', 'src/unleak/formats/image/signature.py') }}
+      - run: unleak models --speech --signatures
+      - name: Fuzz
+        env:
+          CASES: ${{ inputs.cases || '150' }}
+          SEED: ${{ inputs.seed || github.run_number }}
+        run: |
+          set -o pipefail
+          echo "Seed $SEED, $CASES files per format" >> "$GITHUB_STEP_SUMMARY"
+          python scripts/fuzz.py --cases "$CASES" --seed "$SEED" --workers "$(nproc)" --out fuzz-findings \
+            | tee fuzz.log
+      - if: always()
+        run: |
+          { echo '```'; sed -n '/files in/,$p' fuzz.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - if: failure()
+        uses: actions/upload-artifact@v5
+        with:
+          name: fuzz-findings
+          path: fuzz-findings
+          retention-days: 30

@@ -23,10 +23,12 @@ def save_clean(doc: pymupdf.Document) -> bytes:
 
 def strip_scripts(data: bytes) -> bytes:
     """Remove document JavaScript, open actions and page or annotation actions."""
+    # Damaged files hold nulls and wrong types where dictionaries belong: skip those.
     with pikepdf.open(BytesIO(data)) as pdf:
         root = pdf.Root
-        if "/Names" in root and "/JavaScript" in root.Names:
-            del root.Names["/JavaScript"]
+        names = root.get("/Names")
+        if isinstance(names, pikepdf.Dictionary) and "/JavaScript" in names:
+            del names["/JavaScript"]
         if "/OpenAction" in root:
             del root["/OpenAction"]
         if "/AA" in root:
@@ -34,7 +36,10 @@ def strip_scripts(data: bytes) -> bytes:
         for page in pdf.pages:
             if "/AA" in page.obj:
                 del page.obj["/AA"]
-            for annot in page.obj.get("/Annots", []):
+            annots = page.obj.get("/Annots")
+            for annot in annots if isinstance(annots, pikepdf.Array) else []:
+                if not isinstance(annot, pikepdf.Dictionary):
+                    continue
                 for key in ("/AA", "/A"):
                     if key in annot and "/JS" in str(annot.get(key)):
                         del annot[key]

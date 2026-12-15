@@ -10,7 +10,8 @@ state changes and the next stage:
   {"ready": True}                           output.bin is written
   {"fail": "reason"}                        no point retrying
 
-Any exception means "retry" (the worker retries, then dead-letters).
+A file Unleak cannot read fails at once (``core.guard``); any other exception
+means "retry" (the worker retries, then dead-letters).
 """
 
 from __future__ import annotations
@@ -99,7 +100,10 @@ def apply(w: Work) -> dict:
     data = w.read("input.bin")
     options = w.options
     plan = Plan.model_validate_json(w.read("plan.json"))
-    outcome = pipeline.detect(data, options)  # re-derive secrets in memory
+    try:
+        outcome = pipeline.detect(data, options)  # re-derive secrets in memory
+    except ValueError as exc:
+        return {"fail": str(exc)[:200]}
     keep = set(w.read_json("keep.json")) if w.has("keep.json") else set()
     kept_dets = [d for i, d in enumerate(outcome.detections) if i in keep]
     if kept_dets:  # a reviewer chose to leave these as they are
@@ -114,6 +118,8 @@ def apply(w: Work) -> dict:
     except pipeline.LeakRemains as exc:
         w.write("report.json", exc.report.model_dump_json().encode())
         return {"fail": "verification found leaks after redaction"}
+    except ValueError as exc:  # the file could not be rewritten (damaged, too large): retrying will not help
+        return {"fail": str(exc)[:200]}
     w.write("report.json", report.model_dump_json().encode())
     w.write_json("summary.json", {"edits": len(final_plan.edits), "plan_digest": final_plan.digest(),
                                   "apply_ms": round((time.perf_counter() - t0) * 1000, 1)})

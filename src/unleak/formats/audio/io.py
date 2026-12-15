@@ -76,9 +76,14 @@ def decode_16k(path: str, stream_index: int = 0) -> np.ndarray:
         if not c.streams.audio:
             return np.zeros(0, np.float32)
         resampler = av.AudioResampler(format="flt", layout="mono", rate=RATE16K)
+        # The header's duration can lie: stop at the limit, counted on what is decoded.
+        cap, total = int((max_seconds() + 1) * RATE16K), 0
         for frame in c.decode(c.streams.audio[stream_index]):
             for f in resampler.resample(frame):
                 out.append(f.to_ndarray().reshape(-1))
+                total += out[-1].size
+            if total > cap:
+                raise AudioError(f"recording longer than {max_seconds():.0f} s")
         for f in resampler.resample(None):
             out.append(f.to_ndarray().reshape(-1))
     return np.concatenate(out).astype(np.float32) if out else np.zeros(0, np.float32)

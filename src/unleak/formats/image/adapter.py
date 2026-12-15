@@ -41,6 +41,7 @@ from unleak.formats.image import detect as D  # noqa: N812
 from unleak.formats.image import jpeg, paint, signature, tiff_pages
 from unleak.formats.image.raster import (
     Raster,
+    check_size,
     decode,
     display_to_stored,
     encode,
@@ -363,6 +364,7 @@ def _decode_independently(data: bytes, kind: FileKind) -> Raster:
 
     if kind is FileKind.HEIC:
         return decode(data, kind)
+    check_size(data, kind)
     arr = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_UNCHANGED | cv2.IMREAD_IGNORE_ORIENTATION)
     if arr is None:
         return decode(data, kind)

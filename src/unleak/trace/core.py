@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from unleak.core.contracts import IMAGE_KINDS, FileKind
+from unleak.core.guard import reading
 from unleak.core.sniff import UnsupportedFile, sniff
 from unleak.formats.image.rewrite import add_delta, display_rgb8, write_like
 from unleak.trace import document, payload, receipt, spread, trustmark_layer
@@ -144,12 +145,13 @@ def mark(data: bytes, keyring: Keyring, *, recipient: str | None = None, purpose
     mark_id = payload.new_mark_id()
     if use_trustmark is None:
         use_trustmark = trustmark_layer.available()
-    if kind is FileKind.PDF:
-        out, psnr, layers = _mark_pdf(data, keys, mark_id, use_trustmark)
-    elif kind in document.OFFICE:
-        out, psnr, layers = _mark_office(data, keys, mark_id, use_trustmark)
-    else:
-        out, psnr, layers = _mark_image(data, keys, mark_id, use_trustmark)
+    with reading(kind):
+        if kind is FileKind.PDF:
+            out, psnr, layers = _mark_pdf(data, keys, mark_id, use_trustmark)
+        elif kind in document.OFFICE:
+            out, psnr, layers = _mark_office(data, keys, mark_id, use_trustmark)
+        else:
+            out, psnr, layers = _mark_image(data, keys, mark_id, use_trustmark)
 
     label = receipt.make_label(recipient, purpose) if recipient else None
     digest = receipt.label_digest(label) if label else label_sha256
@@ -180,9 +182,10 @@ def read(data: bytes, keyring: Keyring, use_trustmark: bool | None = None) -> Tr
     kind = sniff(data)
     if not traceable(kind):
         raise UnsupportedFile("Trace reads images, PDFs and Word, Excel and PowerPoint files")
-    if kind is FileKind.PDF or kind in document.OFFICE:
-        return _read_document(data, kind, keyring, use_trustmark)
-    return _read_view(_quick_view(data), keyring, TraceResult(False, file_sha256=sha256(data)), use_trustmark)
+    with reading(kind):
+        if kind is FileKind.PDF or kind in document.OFFICE:
+            return _read_document(data, kind, keyring, use_trustmark)
+        return _read_view(_quick_view(data), keyring, TraceResult(False, file_sha256=sha256(data)), use_trustmark)
 
 
 def _read_document(data: bytes, kind: FileKind, keyring: Keyring, use_trustmark: bool | None) -> TraceResult:

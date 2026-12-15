@@ -88,6 +88,8 @@ def redact(
         typer.secho("Verification still found leaks; nothing was written.", fg=typer.colors.RED, err=True)
         _print_findings(exc.report)
         raise typer.Exit(1) from None
+    except ValueError as exc:  # could not be rewritten: damaged or too large
+        _fail(str(exc))
     out_kind = sniff(out)
     suffix = _SUFFIX.get(out_kind, file.suffix) if out_kind is not outcome.kind else file.suffix
     target = output or file.with_name(f"{file.stem}.redacted{suffix}")
@@ -234,7 +236,7 @@ def verify(
     data = _read(file)
     try:
         report = pipeline.audit(data)
-    except UnsupportedFile as exc:
+    except ValueError as exc:  # unsupported, damaged, or refused for another reason
         _fail(str(exc))
     if as_json:
         typer.echo(report.model_dump_json(indent=2))
@@ -277,7 +279,7 @@ def trace_mark(
     data = _read(file)
     try:
         marked = core.mark(data, load_keyring(), recipient=to, purpose=purpose)
-    except (UnsupportedFile, core.TraceError) as exc:
+    except (ValueError, core.TraceError) as exc:
         _fail(str(exc))
     out_kind = sniff(marked.data)
     suffix = _SUFFIX.get(out_kind, file.suffix) if out_kind.value != sniff(data).value else file.suffix
@@ -314,7 +316,7 @@ def trace_read(
 
     try:
         result = core.read(_read(file), load_keyring())
-    except UnsupportedFile as exc:
+    except ValueError as exc:  # unsupported, damaged, or refused for another reason
         _fail(str(exc))
     hit = core.match(result, _load_receipts(receipt))
     if as_json:
@@ -360,7 +362,7 @@ def trace_evidence(
     keyring = load_keyring()
     try:
         result = core.read(data, keyring)
-    except UnsupportedFile as exc:
+    except ValueError as exc:  # unsupported, damaged, or refused for another reason
         _fail(str(exc))
     hit = core.match(result, _load_receipts(receipt))
     preview = None
