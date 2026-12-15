@@ -10,7 +10,9 @@ GET  /v1/jobs/{id}/download     the output, once; the job is destroyed after
 DELETE /v1/jobs/{id}            destroy now
 POST /v1/verify         check a file redacted elsewhere
 POST /v1/shield         protect a photo against AI editing (one at a time; slow)
+GET  /v1/config          limits the web page needs (upload size)
 GET  /healthz, /metrics
+GET  /                  the web page (unleak/web), which uses only the endpoints above
 """
 
 from __future__ import annotations
@@ -20,10 +22,12 @@ import json
 import threading
 import time
 from collections import Counter
+from pathlib import Path
 
 from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, PlainTextResponse, Response
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from unleak import pipeline
@@ -79,10 +83,33 @@ class Approval(BaseModel):
     keep: list[int] = []
 
 
+WEB = Path(__file__).resolve().parent.parent / "web"
+# The page loads only its own script, style and icon: no inline code, nothing from elsewhere.
+_PAGE_HEADERS = {
+    "Content-Security-Policy": "default-src 'self'; img-src 'self' blob:; object-src 'none'; base-uri 'none'; "
+                               "form-action 'self'; frame-ancestors 'none'",
+    "Referrer-Policy": "no-referrer",
+    "X-Frame-Options": "DENY",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=(), interest-cohort=()",
+}
+
+
 def _no_store(resp: Response) -> Response:
     resp.headers["Cache-Control"] = "no-store"
     resp.headers["X-Content-Type-Options"] = "nosniff"
     return resp
+
+
+def _rate_limited(request: Request) -> bool:
+    """Uploads and changes count against a client's limit. Reading a job's state, its
+    findings or report does not: the page checks on a job every few seconds, and a job ID
+    is an unguessable random UUID."""
+    path = request.url.path
+    if not path.startswith("/v1/"):
+        return False
+    if request.method in ("GET", "HEAD") and (path.startswith("/v1/jobs/") or path == "/v1/config"):
+        return False
+    return True
 
 
 def create_app(settings: Settings | None = None, service: JobService | None = None) -> FastAPI:
@@ -104,14 +131,17 @@ def create_app(settings: Settings | None = None, service: JobService | None = No
             service.reap()
         if request.url.path.startswith("/v1/"):
             client = request.headers.get("x-real-ip") or (request.client.host if request.client else "-")
-            if not limiter.allow(ip_key(client, settings.rate_salt)):
+            if _rate_limited(request) and not limiter.allow(ip_key(client, settings.rate_salt)):
                 metrics["rate_limited"] += 1
                 return JSONResponse({"detail": "too many requests"}, status_code=429)
             length = request.headers.get("content-length")
             if length and int(length) > max_bytes + 4096:
                 return JSONResponse({"detail": "file too large"}, status_code=413)
         metrics["requests"] += 1
-        return _no_store(await call_next(request))
+        resp = _no_store(await call_next(request))
+        if not request.url.path.startswith("/v1/"):
+            resp.headers.update(_PAGE_HEADERS)
+        return resp
 
     async def _read(upload: UploadFile) -> bytes:
         data = await upload.read(max_bytes + 1)
@@ -390,6 +420,10 @@ def create_app(settings: Settings | None = None, service: JobService | None = No
     def health():
         return {"ok": True}
 
+    @app.get("/v1/config")
+    def config():
+        return {"max_upload_mb": settings.max_upload_mb, "ready_ttl_s": settings.ready_ttl_s}
+
     @app.get("/metrics")
     def metrics_text():
         lines = [f"unleak_{k}_total {v}" for k, v in sorted(metrics.items())]
@@ -397,4 +431,7 @@ def create_app(settings: Settings | None = None, service: JobService | None = No
             lines.append(f"unleak_queue_depth {service.queue.depth()}")
         return PlainTextResponse("\n".join(lines) + "\n")
 
+    # Last, so every API route above wins: the page and its files at /.
+    if WEB.is_dir():
+        app.mount("/", StaticFiles(directory=WEB, html=True), name="web")
     return app

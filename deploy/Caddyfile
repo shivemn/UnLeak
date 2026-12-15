@@ -16,7 +16,8 @@
 		Strict-Transport-Security "max-age=63072000; includeSubDomains"
 		X-Content-Type-Options nosniff
 		Referrer-Policy no-referrer
-		Content-Security-Policy "default-src 'self'; frame-ancestors 'none'"
+		# The same policy the app sets on its page: its own files only, never framed.
+		Content-Security-Policy "default-src 'self'; img-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 		Cache-Control no-store
 		-Server
 	}

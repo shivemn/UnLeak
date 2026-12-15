@@ -45,6 +45,19 @@ jobs:
       # (that ran the 16 GB runners short of memory and made times swing widely).
       - run: pytest -q -n auto --dist loadfile --durations=12
 
+  # The web page in a real browser: upload, review, download, check, Trace.
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -e ".[server,dev]" playwright
+      - run: python -m playwright install --with-deps chromium
+      - run: pytest -q tests/test_web.py
+
   # Speed and memory per file type on two cores, roughly a 2-OCPU Oracle A1: see the run's summary.
   # Its own job, so it runs beside the tests and image builds instead of after them.
   benchmark:

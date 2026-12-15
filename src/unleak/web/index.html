@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="description" content="Remove personal data from documents, photos, videos and recordings, and check that it is really gone.">
+<title>Unleak: remove personal data from files</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/style.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+<header class="top">
+  <div class="wrap">
+    <a class="brand" href="/"><img src="/favicon.svg" alt="" width="28" height="28"> Unleak</a>
+    <p class="tagline">Remove personal data from a file, and check it is really gone.</p>
+  </div>
+</header>
+
+<nav class="tabs wrap" role="tablist" aria-label="What do you want to do?">
+  <button role="tab" id="tab-redact" aria-controls="panel-redact" aria-selected="true">Redact a file</button>
+  <button role="tab" id="tab-check" aria-controls="panel-check" aria-selected="false" tabindex="-1">Check a file</button>
+  <button role="tab" id="tab-shield" aria-controls="panel-shield" aria-selected="false" tabindex="-1">Protect a photo</button>
+  <button role="tab" id="tab-trace" aria-controls="panel-trace" aria-selected="false" tabindex="-1">Who leaked it?</button>
+</nav>
+
+<main class="wrap">
+
+<!-- Redact ------------------------------------------------------------------------- -->
+<section id="panel-redact" role="tabpanel" aria-labelledby="tab-redact">
+  <form id="redact-form" class="card">
+    <label class="drop" for="redact-file">
+      <input id="redact-file" name="file" type="file" required>
+      <span class="drop-title">Choose a file, or drop it here</span>
+      <span class="drop-hint">PDF, Word, Excel, PowerPoint, text, email, photo, screenshot, video or audio. Up to <span class="max-mb">100</span> MB.</span>
+      <span class="drop-name" aria-live="polite"></span>
+    </label>
+
+    <details class="options">
+      <summary>Options</summary>
+      <label class="check"><input type="checkbox" name="review" checked> Let me see what was found before anything is removed</label>
+      <label class="check"><input type="checkbox" name="names"> Also find names and addresses <small>(slower)</small></label>
+      <label class="check"><input type="checkbox" name="partial_aadhaar"> Keep the last 4 digits of Aadhaar numbers</label>
+      <label class="check"><input type="checkbox" name="hide_length"> PDFs: hide how long each removed value was <small>(removes the whole line)</small></label>
+      <label class="check"><input type="checkbox" name="blur_faces"> Photos: blur faces instead of covering them</label>
+      <label class="check"><input type="checkbox" name="drop_audio"> Videos: remove the sound</label>
+      <fieldset>
+        <legend>Mark this copy for one recipient <small>(optional)</small></legend>
+        <p class="note">An invisible mark ties the copy to them. If it leaks, the receipt you download says whose copy it was.</p>
+        <label>Recipient <input type="text" name="trace_to" maxlength="120" placeholder="e.g. HDFC Bank"></label>
+        <label>Purpose <input type="text" name="trace_purpose" maxlength="200" placeholder="e.g. Home loan KYC"></label>
+      </fieldset>
+      <fieldset>
+        <legend>Photos: protect against AI editing <small>(slow)</small></legend>
+        <label class="check"><input type="checkbox" name="shield"> Protect the redacted photo</label>
+        <label>Strength
+          <select name="shield_strength">
+            <option value="light">Light: least visible</option>
+            <option value="standard" selected>Standard</option>
+            <option value="strong">Strong: most protective</option>
+          </select>
+        </label>
+      </fieldset>
+    </details>
+
+    <button type="submit" class="primary">Find personal data</button>
+  </form>
+
+  <div id="redact-progress" class="card hidden" aria-live="polite">
+    <div class="spinner" aria-hidden="true"></div>
+    <p class="status-text">Uploading…</p>
+    <p class="note slow-note hidden">Videos and recordings can take a few minutes.</p>
+    <button type="button" class="link cancel">Cancel and delete</button>
+  </div>
+
+  <div id="redact-review" class="card hidden">
+    <h2>What we found</h2>
+    <p class="note">Ticked items will be removed. Untick anything you want to keep. Values are shown partly hidden.</p>
+    <div class="row-actions"><button type="button" class="link select-all">Tick all</button> · <button type="button" class="link select-none">Untick all</button></div>
+    <ul class="findings"></ul>
+    <p class="empty hidden">Nothing personal was found. Metadata (author, GPS location, edit history) is still removed.</p>
+    <div class="buttons">
+      <button type="button" class="primary apply">Remove ticked items</button>
+      <button type="button" class="link cancel">Cancel and delete</button>
+    </div>
+  </div>
+
+  <div id="redact-result" class="card hidden">
+    <h2 class="result-title">Done</h2>
+    <p class="result-text"></p>
+    <ul class="report"></ul>
+    <div class="buttons">
+      <a class="primary download" href="#">Download the clean file</a>
+      <button type="button" class="secondary receipt hidden">Save the Trace receipt</button>
+    </div>
+    <p class="note once">You can download it once. After that, or after 15 minutes, it is deleted from our server.</p>
+    <p class="note receipt-note hidden">Keep the receipt private and safe: it is the only record of who received this copy.</p>
+    <button type="button" class="link restart">Redact another file</button>
+  </div>
+</section>
+
+<!-- Check -------------------------------------------------------------------------- -->
+<section id="panel-check" role="tabpanel" aria-labelledby="tab-check" hidden>
+  <form id="check-form" class="card">
+    <p class="intro">Someone sent you a "redacted" file? Check whether anything can still be read: text under black boxes, hidden layers, old versions, metadata.</p>
+    <label class="drop" for="check-file">
+      <input id="check-file" name="file" type="file" required>
+      <span class="drop-title">Choose a file to check</span>
+      <span class="drop-hint">Nothing is changed. The file is not kept.</span>
+      <span class="drop-name" aria-live="polite"></span>
+    </label>
+    <button type="submit" class="primary">Check it</button>
+  </form>
+  <div id="check-result" class="card hidden" aria-live="polite">
+    <h2 class="result-title"></h2>
+    <ul class="report"></ul>
+    <button type="button" class="link restart">Check another file</button>
+  </div>
+</section>
+
+<!-- Shield ------------------------------------------------------------------------- -->
+<section id="panel-shield" role="tabpanel" aria-labelledby="tab-shield" hidden>
+  <form id="shield-form" class="card">
+    <p class="intro">Adds a nearly invisible change that makes AI editors which redraw the whole photo fail: in our tests the edited face stopped looking like the person in most edits.</p>
+    <p class="note warn">It does <strong>not</strong> stop tools that keep your face and paint a new scene around it, or face-swap apps. Sharing less is still the best protection.</p>
+    <label class="drop" for="shield-file">
+      <input id="shield-file" name="file" type="file" accept="image/jpeg,image/png,image/webp,image/tiff,image/heic" required>
+      <span class="drop-title">Choose a photo</span>
+      <span class="drop-hint">JPEG, PNG, WebP, TIFF or HEIC. Takes a few minutes.</span>
+      <span class="drop-name" aria-live="polite"></span>
+    </label>
+    <label>Strength
+      <select name="strength">
+        <option value="light">Light: least visible</option>
+        <option value="standard" selected>Standard</option>
+        <option value="strong">Strong: most protective, more visible</option>
+      </select>
+    </label>
+    <label class="check"><input type="checkbox" name="faces_only"> Protect faces only and leave the rest almost untouched</label>
+    <button type="submit" class="primary">Protect the photo</button>
+  </form>
+  <div id="shield-progress" class="card hidden" aria-live="polite">
+    <div class="spinner" aria-hidden="true"></div>
+    <p class="status-text">Uploading…</p>
+    <p class="note">This takes a few minutes. Keep this page open.</p>
+    <button type="button" class="link cancel">Cancel and delete</button>
+  </div>
+  <div id="shield-result" class="card hidden">
+    <h2 class="result-title">Protected</h2>
+    <p class="result-text"></p>
+    <a class="primary download" href="#">Download the protected photo</a>
+    <p class="note">You can download it once. After that, or after 15 minutes, it is deleted from our server.</p>
+    <button type="button" class="link restart">Protect another photo</button>
+  </div>
+</section>
+
+<!-- Trace -------------------------------------------------------------------------- -->
+<section id="panel-trace" role="tabpanel" aria-labelledby="tab-trace" hidden>
+  <form id="trace-form" class="card">
+    <p class="intro">Found a copy of something you shared with Unleak's mark? Unleak reads the mark, and your receipts say whose copy it was.</p>
+    <label class="drop" for="trace-file">
+      <input id="trace-file" name="file" type="file" required>
+      <span class="drop-title">The copy you found</span>
+      <span class="drop-hint">A photo, screenshot, PDF or Office file.</span>
+      <span class="drop-name" aria-live="polite"></span>
+    </label>
+    <label class="drop small" for="trace-receipts">
+      <input id="trace-receipts" name="receipts" type="file" accept=".json,application/json" multiple>
+      <span class="drop-title">Your receipts <small>(optional)</small></span>
+      <span class="drop-hint">The .json receipts Unleak gave you when you shared. They stay in your browser until you press the button.</span>
+      <span class="drop-name" aria-live="polite"></span>
+    </label>
+    <button type="submit" class="primary">Read the mark</button>
+  </form>
+  <div id="trace-result" class="card hidden" aria-live="polite">
+    <h2 class="result-title"></h2>
+    <p class="result-text"></p>
+    <details class="evidence hidden">
+      <summary>Make an evidence report and complaint (PDF)</summary>
+      <form id="evidence-form">
+        <label>Where you found it <input type="text" name="platform" maxlength="120" placeholder="e.g. Instagram"></label>
+        <label>Link to it <input type="url" name="content_url" maxlength="500" placeholder="https://"></label>
+        <label>Your name <input type="text" name="complainant" maxlength="120"></label>
+        <label>How to contact you <input type="text" name="contact" maxlength="120"></label>
+        <label class="check"><input type="checkbox" name="intimate"> It is an intimate image <small>(platforms must act within 2 hours)</small></label>
+        <button type="submit" class="secondary">Download the evidence report</button>
+      </form>
+    </details>
+    <button type="button" class="link restart">Check another copy</button>
+  </div>
+</section>
+
+<div id="error" class="card error hidden" role="alert">
+  <h2>Something went wrong</h2>
+  <p class="error-text"></p>
+  <ul class="report"></ul>
+  <button type="button" class="link restart">Start again</button>
+</div>
+
+</main>
+
+<footer class="wrap foot">
+  <h2>What happens to your file</h2>
+  <ul>
+    <li>It is processed on this server only, in a sandbox with no network, and encrypted while it waits.</li>
+    <li>After you download the result, or after 15 to 30 minutes if you do not, it is deleted. Nothing is kept: no copies, no logs of names or addresses.</li>
+    <li>The result is checked again before you get it. If Unleak cannot confirm the personal data is gone, it does not give the file back.</li>
+    <li>Unleak is free and open source (AGPL-3.0).</li>
+  </ul>
+</footer>
+</body>
+</html>

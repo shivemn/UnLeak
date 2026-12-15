@@ -234,6 +234,24 @@ at 512 px on 4 threads (the CLI default: 30 steps, about 2.5 minutes), plus
 about 12 s to measure the result. The service runs Shield as its own job stage
 with its own memory and CPU limits, never inside the API process.
 
+## The web page
+
+The server also serves a small web page at `/` (no account, no cookies, no
+third-party scripts), which works on phones:
+
+- **Redact a file:** drop a file in, see what was found (values partly hidden),
+  untick anything to keep, and download the clean copy once, with the
+  verification summary. Options: names, partial Aadhaar, hiding redaction
+  lengths, blurring faces, removing a video's sound, a Trace mark for one
+  recipient (with its receipt), and Shield for photos.
+- **Check a file** someone else redacted: hidden text, old versions, metadata.
+- **Protect a photo** with Shield, with a plain note of what it does not stop.
+- **Who leaked it?** Read the mark in a copy, match it to your receipts, and
+  download an evidence report with a complaint template.
+
+It uses only the `/v1` API below, inserts nothing from the server as HTML, and
+is tested in a real browser in CI.
+
 ## Quick start
 
 ```bash
@@ -267,7 +285,7 @@ unleak redact lease.pdf --trace-to "Landlord" --trace-purpose "rental"   # PDFs 
 unleak redact aadhaar.jpg --mode id_copy --stamp "HDFC Bank KYC" --trace-to "HDFC Bank"
 unleak trace read found-online.jpg --receipt ./receipts/          # whose copy is it?
 unleak trace evidence found-online.jpg --receipt ./receipts/ --platform Instagram
-unleak serve                             # HTTP API on 127.0.0.1:8000
+unleak serve                             # the web page and HTTP API on http://127.0.0.1:8000
 ```
 
 ## How it works

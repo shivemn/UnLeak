@@ -87,6 +87,10 @@ The last command returns a job; ask for it again with
 `curl -fs https://YOUR-DOMAIN/v1/jobs/JOB-ID` until it is `ready`, then download
 it from the `download` link. Each file can be downloaded once.
 
+Then open `https://YOUR-DOMAIN/` in a browser, on a phone too: redact a test file
+with review on, untick one item, download it, and check that the item you kept
+is still there and the rest is gone.
+
 **If the sandbox check fails**, the host does not let the worker create
 namespaces (some kernels and AppArmor settings forbid it). Jobs would then fail.
 Either fix the host, or fall back to resource limits only: in `compose.yaml`,
