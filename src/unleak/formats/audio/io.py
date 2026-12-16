@@ -46,7 +46,7 @@ def _open(path: str):
 
     try:
         return av.open(path)
-    except av.FFmpegError as exc:
+    except (av.FFmpegError, UnicodeDecodeError) as exc:  # PyAV 18 decodes damaged metadata on open
         raise AudioError("the audio could not be read") from exc
 
 

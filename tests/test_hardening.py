@@ -229,7 +229,8 @@ FIXTURES = Path(__file__).parent / "fixtures" / "fuzz"
 
 
 @pytest.mark.parametrize(("name", "message"), [
-    ("video-codec-unopenable.mp4", "codec could not be opened"),
+    # PyAV 18 already fails to open it (its metadata); PyAV 19 opens it and finds no codec.
+    ("video-codec-unopenable.mp4", "codec could not be opened|the video could not be read"),
     ("video-no-decodable-frame.mp4", "no frame of the video could be decoded"),
 ])
 def test_damaged_videos_found_by_fuzzing_are_refused(name, message):
