@@ -110,9 +110,10 @@ def test_a_short_scan_is_not_run_twice(service):
 
 @pytest.mark.parametrize("scaled", [True, False])
 def test_a_scan_past_the_ordinary_limit_finishes_in_the_sandbox(service, monkeypatch, scaled):
-    """Eight scanned pages need about 45 s of CPU in the apply stage, which reads every page
-    twice: past a 30 s limit, within it once the limit grows with the pages."""
-    svc, queue = service(sandbox_cpu_s=30, sandbox_cpu_per_page_s=20)
+    """Eight scanned pages need 30 to 45 s of CPU in the apply stage, which reads every page
+    twice, depending on the machine: well past a 15 s limit, well within it once the limit
+    grows with the pages (15 + 3 x 30 s)."""
+    svc, queue = service(sandbox_cpu_s=15, sandbox_cpu_per_page_s=30)
     if not scaled:
         monkeypatch.setattr(stages, "cpu_budget", lambda settings, units: settings.sandbox_cpu_s)
     job_id = svc.submit(corpus_scans.scanned_pdf(pages=8).data, JobOptions())
