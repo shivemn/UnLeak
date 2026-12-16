@@ -20,7 +20,7 @@ you download the result or when the job expires.
 
 | Format | Find and remove | Check someone else's redaction |
 | --- | --- | --- |
-| PDF (text) | Page text, comments, form values, and pictures on the page (a pasted ID card is read like a photo); metadata, XMP, attachments, JavaScript and old revisions removed | Text or images under boxes, unapplied redactions, hidden text, old revisions, layers switched off, extras; `--fix` repairs them |
+| PDF (text) | Page text, comments, form values, and pictures on the page (a pasted ID card is read like a photo); metadata, XMP, attachments, JavaScript, old revisions and comments' authors and dates removed; hidden text, and text or picture pixels under a cover box, deleted without changing how the page looks | Text or images under boxes, unapplied redactions, hidden text, old revisions, layers switched off, extras; `--fix` repairs them |
 | PDF (scanned) | Identifiers, faces, QR codes and signatures read off the page image with OCR; the pixels themselves are blanked, and any OCR text layer with them | Personal data visible on the scan; an OCR text layer holding words the picture no longer shows; `--fix` removes that text and keeps the picture |
 | Word (.docx) | Body, headers, footers, footnotes, comments, values split across runs, and every picture (redacted like a photo, EXIF removed); tracked deletions and author names removed | Values still present anywhere in the package, in a picture, or in a picture's EXIF (GPS); tracked deletions, author names, properties, thumbnail |
 | Excel (.xlsx) | Shared and inline strings, numbers stored as numbers, hidden sheets, comments, pictures | Same as Word |
@@ -324,7 +324,13 @@ sniff -> parse -> detect -> plan -> (review) -> apply -> verify -> deliver
 - **Verify** reopens the output with a different parser (pdfium and qpdf for PDFs,
   raw XML for Office) and searches for every original value, plus anything that
   looks like personal data. If something survived, Apply runs once more with the
-  extra edits; if it still fails, the job fails and nothing is delivered.
+  extra edits; if it still fails, the job fails and nothing is delivered. In a PDF
+  that already hid things before Unleak saw it (invisible, white or off-page text,
+  text or a picture under an opaque box), that second run deletes them, changing
+  nothing visible: the box stays, the page looks the same. A box painted *under* a
+  picture is a panel it sits on, and white text on a picture is a caption: Verify
+  tells them apart by the order things were painted. Comments and form values that
+  hold no personal data are kept, like the page's text.
 
 The original values found by Detect never touch a disk. Workers that need them
 again re-derive them in memory.
@@ -549,10 +555,6 @@ repository.
   faint photocopies and stamps can be missed (signatures: see above).
   Review mode shows what was found first. A scan of up to 500 pages fits a job
   (see Long scans above); for more, raise `UNLEAK_OCR_MAX_PAGES`.
-- PDFs: redacting a file that already hides text (invisible, white on white, or
-  placed off the page) or keeps a picture under a cover box fails the job: Verify
-  finds it, but redaction removes only what it detected on the page. Run
-  `unleak verify FILE --fix` first, which turns those into real deletions.
 - PDFs: the width of a redaction box can hint at the length of what was removed.
   Unleak reports this as a low-severity finding. `--hide-length` (API:
   `hide_length=true`) covers the whole line of each redaction instead, at the cost

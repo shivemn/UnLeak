@@ -73,6 +73,26 @@ def _overlays(page: pymupdf.Page) -> list[tuple[Box, int]]:
     return list(unique.values())
 
 
+def _pictures_in_order(page: pymupdf.Page) -> list[tuple[Box, int]]:
+    """Pictures on the page and their place in the drawing order: the same numbering as
+    the ``seqno`` of drawings and text, so what was painted over what can be told."""
+    try:
+        log = page.get_bboxlog()
+    except Exception:  # noqa: BLE001 - no order known: callers assume the worst
+        return []
+    return [(_box(b), i) for i, (kind, b) in enumerate(log) if "image" in kind]
+
+
+def _painted_at(box: Box, order: list[tuple[Box, int]]) -> int | None:
+    """Where in the drawing order the picture at ``box`` was painted (None: not found)."""
+    best, at = 0.0, None
+    for b, i in order:
+        score = min(box.overlap_ratio(b), b.overlap_ratio(box))
+        if score > best:
+            best, at = score, i
+    return at if best >= 0.9 else None
+
+
 def _is_white(color: tuple[float, ...] | None) -> bool:
     return bool(color) and all(c >= 0.95 for c in color)
 
@@ -94,6 +114,7 @@ def _audit_text(page: pymupdf.Page, overlays: list[tuple[Box, int]],
     findings: list[Finding] = []
     part = part_name(page.number + 1)
     page_box = _box(page.rect)
+    pictures = _pictures_in_order(page)
     for span in page.get_texttrace():
         chars = span.get("chars", ())
         if not chars:
@@ -117,7 +138,9 @@ def _audit_text(page: pymupdf.Page, overlays: list[tuple[Box, int]],
             hidden_reason = "text placed outside the visible page"
         elif _is_white(span.get("color")) and not any(
             sbox.overlap_ratio(o) > 0.5 for o, _ in overlays
-        ):
+        ) and not any(
+            sbox.overlap_ratio(b) > 0.5 and i < span.get("seqno", 0) for b, i in pictures
+        ):  # white on a box or a picture painted before it is a caption, not hidden text
             hidden_reason = "white text on a white page"
         if hidden_reason:
             findings.append(Finding(
@@ -130,19 +153,32 @@ def _audit_text(page: pymupdf.Page, overlays: list[tuple[Box, int]],
         for obox, oseq in overlays:
             if oseq <= span.get("seqno", 0):
                 continue
-            covered = [chr(c[0]) for c in chars if _box(c[3]).overlap_ratio(obox) >= _COVER_RATIO]
-            covered_text = "".join(covered).strip()
+            hidden = [c for c in chars if _box(c[3]).overlap_ratio(obox) >= _COVER_RATIO]
+            covered_text = "".join(chr(c[0]) for c in hidden).strip()
             if covered_text:
+                # Where the hidden characters are (inside the box): a repair removes just these,
+                # not a label painted on top of the box.
+                where = _box((min(c[3][0] for c in hidden), min(c[3][1] for c in hidden),
+                              max(c[3][2] for c in hidden), max(c[3][3] for c in hidden)))
                 findings.append(Finding(
                     type=FindingType.TEXT_UNDER_OVERLAY, severity=Severity.CRITICAL,
-                    location=Location(part=part, box=obox),
+                    location=Location(part=part, box=where),
                     detail="text is still in the file under a drawn box; copy and paste recovers it",
                     preview=mask(covered_text), recovered_length=len(covered_text),
                 ))
     return findings
 
 
-def _audit_annotations(page: pymupdf.Page) -> list[Finding]:
+def _kept_severity(text: str, judge: bool) -> Severity:
+    """A comment or a form value is worth knowing about (MEDIUM). Judged (``judge``: Verify
+    of a redacted output), one holding no personal data was kept on purpose, like the
+    page's own text (INFO); ``pipeline.audit`` raises it again for someone else's file."""
+    if not judge:
+        return Severity.MEDIUM
+    return Severity.MEDIUM if detect_text(text, "annotation") else Severity.INFO
+
+
+def _audit_annotations(page: pymupdf.Page, judge: bool = False) -> list[Finding]:
     findings = []
     part = part_name(page.number + 1)
     for annot in page.annots() or []:
@@ -157,7 +193,7 @@ def _audit_annotations(page: pymupdf.Page) -> list[Finding]:
         content = (annot.info or {}).get("content", "") or ""
         if content.strip():
             findings.append(Finding(
-                type=FindingType.COMMENT, severity=Severity.MEDIUM,
+                type=FindingType.COMMENT, severity=_kept_severity(content, judge),
                 location=Location(part=part, box=_box(annot.rect)),
                 detail=f"{annot.type[1]} annotation carries text",
                 preview=mask(content), recovered_length=len(content.strip()),
@@ -166,7 +202,7 @@ def _audit_annotations(page: pymupdf.Page) -> list[Finding]:
         value = widget.field_value
         if isinstance(value, str) and value.strip() and value not in ("Off", "No"):
             findings.append(Finding(
-                type=FindingType.FORM_FIELD, severity=Severity.MEDIUM,
+                type=FindingType.FORM_FIELD, severity=_kept_severity(value, judge),
                 location=Location(part=part, box=_box(widget.rect)),
                 detail=f"form field '{widget.field_name or '?'}' holds a value",
                 preview=mask(value), recovered_length=len(value.strip()),
@@ -174,12 +210,17 @@ def _audit_annotations(page: pymupdf.Page) -> list[Finding]:
     return findings
 
 
-def _image_pixels_intact(doc: pymupdf.Document, page: pymupdf.Page, obox: Box) -> bool:
-    """True when an image under ``obox`` still has varied pixels in that area."""
+def _image_pixels_intact(doc: pymupdf.Document, page: pymupdf.Page, obox: Box, oseq: int = 10**9,
+                         order: list[tuple[Box, int]] | None = None) -> bool:
+    """True when an image painted before the box at ``obox`` (drawn ``oseq``-th) still has
+    varied pixels in that area. A box painted first is a panel the picture sits on."""
     for info in page.get_image_info(xrefs=True):
         ibox = _box(info["bbox"])
         if not ibox.intersects(obox) or obox.overlap_ratio(ibox) < 0.3:
             continue
+        at = _painted_at(ibox, order) if order is not None else None
+        if at is not None and at > oseq:
+            continue  # the picture is on top of the box: visible, not covered
         xref = info.get("xref") or 0
         if not xref:
             return True  # inline image: cannot inspect, assume intact
@@ -216,12 +257,13 @@ def _image_pixels_intact(doc: pymupdf.Document, page: pymupdf.Page, obox: Box) -
 
 def _audit_images(doc: pymupdf.Document, page: pymupdf.Page, overlays) -> list[Finding]:
     part = part_name(page.number + 1)
+    order = _pictures_in_order(page)
     return [
         Finding(type=FindingType.IMAGE_UNDER_OVERLAY, severity=Severity.HIGH,
                 location=Location(part=part, box=obox),
                 detail="an image under this box still holds its original pixels")
-        for obox, _ in overlays
-        if _image_pixels_intact(doc, page, obox)
+        for obox, oseq in overlays
+        if _image_pixels_intact(doc, page, obox, oseq, order)
     ]
 
 
@@ -412,7 +454,7 @@ def audit_pdf(data: bytes, secrets: list[str] | None = None, pii_severity: Sever
             elif areas := scan.pictures(page):
                 findings += _audit_scan(page, secrets or [], pii_severity, within=areas)[0]
             findings += _audit_text(page, overlays, seen)
-            findings += _audit_annotations(page)
+            findings += _audit_annotations(page, judge=pii_severity is not Severity.INFO)
             findings += _audit_images(doc, page, overlays)
             findings += _length_leaks(page, overlays)
             final_words |= {w[4] for w in page.get_text("words")}

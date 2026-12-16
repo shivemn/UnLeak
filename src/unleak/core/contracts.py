@@ -149,6 +149,9 @@ class EditAction(str, Enum):
     REMOVE_METADATA = "remove_metadata"
     REMOVE_OBJECT = "remove_object"  # annotations, attachments, scripts
     STAMP = "stamp"  # visible purpose stamp drawn over an area (ID copy mode)
+    # Repairs of content nobody can see, which change nothing visible (PDF):
+    REMOVE_TEXT = "remove_text"  # delete hidden text (invisible, white, off the page, under a box)
+    CLEAR_UNDER = "clear_under"  # delete text and picture pixels under an opaque box, keep the box
 
 
 class RedactStyle(str, Enum):

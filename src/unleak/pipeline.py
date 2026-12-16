@@ -165,6 +165,13 @@ def _respect_kept(report: VerifyReport, kept: frozenset[str]) -> VerifyReport:
     return report.model_copy(update={"findings": findings})
 
 
+_REPAIRS = {
+    FindingType.HIDDEN_TEXT: EditAction.REMOVE_TEXT,
+    FindingType.TEXT_UNDER_OVERLAY: EditAction.REMOVE_TEXT,
+    FindingType.IMAGE_UNDER_OVERLAY: EditAction.CLEAR_UNDER,
+}
+
+
 def apply_and_verify(
     data: bytes, kind: FileKind, plan: Plan, secrets: list[str],
     kept: frozenset[str] = frozenset(),
@@ -181,12 +188,18 @@ def _apply_and_verify(data: bytes, kind: FileKind, plan: Plan, secrets: list[str
     if report.clean:
         return output, plan, report
 
-    # One retry: turn remaining-PII findings into edits and apply again.
+    # One retry: turn what Verify found into edits and apply again. Leftover personal data is
+    # redacted; content nobody can see (hidden text, text or a picture under an opaque box)
+    # is deleted without changing anything visible.
     extra = [
         Edit(action=EditAction.REDACT, location=f.location, replacement="[redacted]",
              reason="added after verify")
         for f in report.findings
         if f.type is FindingType.REMAINING_PII
+    ] + [
+        Edit(action=_REPAIRS[f.type], location=f.location, reason=f"repaired after verify: {f.detail}")
+        for f in report.findings
+        if f.type in _REPAIRS and f.location.box is not None and f.severity not in (Severity.INFO, Severity.LOW)
     ]
     if extra:
         plan = extend_plan(plan, extra)
@@ -270,13 +283,18 @@ def audit(data: bytes) -> VerifyReport:
 
     Hidden leaks keep their severity. Personal data in plain view is reported as
     INFO: the author may have meant to leave it, and it is not a failed redaction.
+    Comments and form values are the other way round: in Unleak's own output one was
+    kept only after it was read and found harmless, but in someone else's file each is
+    worth a look (it may name a reviewer, or hold what the page no longer shows).
     """
     kind = sniff(data)
     with reading(kind):
         report = get_adapter(kind).verify(data, [])
     findings = tuple(
         f.model_copy(update={"severity": Severity.INFO})
-        if f.type is FindingType.REMAINING_PII and f.severity is Severity.MEDIUM else f
+        if f.type is FindingType.REMAINING_PII and f.severity is Severity.MEDIUM else
+        f.model_copy(update={"severity": Severity.MEDIUM})
+        if f.type in (FindingType.COMMENT, FindingType.FORM_FIELD) and f.severity is Severity.INFO else f
         for f in report.findings
     )
     return report.model_copy(update={"findings": findings})

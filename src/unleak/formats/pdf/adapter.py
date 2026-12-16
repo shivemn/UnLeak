@@ -36,6 +36,32 @@ def _open(data: bytes) -> pymupdf.Document:
     return check_pages(doc)
 
 
+# Content nobody can see, deleted without drawing anything: hidden text alone, or the text
+# and picture pixels under an opaque box (which stays, so the page looks the same).
+_REPAIRS = {EditAction.REMOVE_TEXT: pymupdf.PDF_REDACT_IMAGE_NONE,
+            EditAction.CLEAR_UNDER: pymupdf.PDF_REDACT_IMAGE_PIXELS}
+
+
+def _repair(page: pymupdf.Page, edits: list, images: int) -> None:
+    if not edits:
+        return
+    for edit in edits:
+        b = edit.location.box
+        page.add_redact_annot(pymupdf.Rect(b.x0, b.y0, b.x1, b.y1), fill=False, cross_out=False)
+    page.apply_redactions(images=images, graphics=pymupdf.PDF_REDACT_LINE_ART_NONE,
+                          text=pymupdf.PDF_REDACT_TEXT_REMOVE)
+
+
+def _strip_annotation_authors(page: pymupdf.Page) -> None:
+    """A comment kept because it holds no personal data still names its author (often a
+    reviewer's full name) and when it was written: those go with the rest of the metadata."""
+    doc = page.parent
+    for annot in page.annots() or []:
+        for key in ("T", "M", "CreationDate"):  # author, modified, created
+            if doc.xref_get_key(annot.xref, key)[0] != "null":
+                doc.xref_set_key(annot.xref, key, "null")
+
+
 class PdfAdapter:
     kind = FileKind.PDF
 
@@ -136,6 +162,8 @@ class PdfAdapter:
                     if widget.xref in drop_widgets.get(n, ()):
                         page.delete_widget(widget)
                 for edit in boxes.get(n, []):
+                    if edit.action in _REPAIRS:
+                        continue  # below, after the visible redactions
                     b = edit.location.box
                     rect = pymupdf.Rect(b.x0, b.y0, b.x1, b.y1)
                     on_scan = edit.location.part.startswith(f"{scan.PART}:")
@@ -151,6 +179,10 @@ class PdfAdapter:
                     graphics=pymupdf.PDF_REDACT_LINE_ART_NONE,
                     text=pymupdf.PDF_REDACT_TEXT_REMOVE,
                 )
+                for action, images in _REPAIRS.items():
+                    _repair(page, [e for e in boxes.get(n, []) if e.action is action], images)
+                if plan.strip_metadata:
+                    _strip_annotation_authors(page)
             if plan.strip_metadata:
                 strip_document(doc)
             out = save_clean(doc)
