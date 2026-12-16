@@ -103,6 +103,10 @@ redaction deletes the image pixels under them, whatever the image's encoding
 
 ### Video
 
+- **Every video track.** A video with more than one video track (some phones and
+  screen recorders write two) has each read, redacted and verified, and all are kept.
+  A cover picture stored as a video stream is dropped and reported, like subtitles
+  and data streams.
 - **10-bit and HDR stay so.** A 10-bit video (HDR10, HLG)
   is painted at 16 bits per channel and written back as 10-bit HEVC (tagged hvc1, as
   Apple players need; WebM as 10-bit AV1), with its colour primaries, transfer curve,
@@ -543,7 +547,6 @@ repository.
   without the model the result says that names were not checked.
 - Video: text that fades in, or that appears during a fast pan when the extra
   readings are used up, is read only at the regular moments, about once a second.
-  Only the first video stream is kept.
 - Images: number plates use a stopgap open model (open-image-models, YOLOv9 tiny),
   and screenshot avatars are found with circle detection.
 - Signatures: the detector learned only from synthetic pages; its scores on real

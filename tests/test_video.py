@@ -299,3 +299,32 @@ def test_hdr_video_stays_10_bit_hdr(container, decoders):
 
         with _File(result.output) as path, av.open(path) as c:
             assert c.streams.video[0].codec_tag == "hvc1"  # what Apple players need for HEVC
+
+
+# ---- more than one video track -----------------------------------------------------------
+
+def test_every_video_track_is_redacted_and_kept():
+    """Both tracks of a two-track video are read and redacted (the card shows at other moments
+    in the second), both are kept, and the cover picture is dropped."""
+    from unleak.formats.image import detect as D  # noqa: N812
+
+    clip = cv.two_track_clip()
+    result = pipeline.remove(clip.data, JobOptions(entities=(EntityType.AADHAAR,)))
+    assert result.verify.clean
+    parts = {d.location.part for d in result.detections}
+    assert parts == {"video", "video:1"}
+    with _File(result.output) as path:
+        first, second = io.probe(path, 0), io.probe(path, 1)
+        assert first.tracks == 2 and first.frames == second.frames == 30
+        assert "cover picture" not in first.extra_streams
+        for n, shown in ((0, set(clip.card_frames)), (1, {29 - i for i in clip.card_frames})):
+            frames = dict(io.frames(path, n))
+            for i in sorted(shown)[::3]:
+                text = compact(" ".join(r.text for r in D.ocr_rows(frames[i])))
+                assert compact(AADHAAR) not in text, (n, i)
+    assert any("2 of 2 video tracks kept" in note for note in result.quality.notes)
+
+
+def test_a_cover_picture_is_reported_and_not_read_as_a_track():
+    report = pipeline.audit(cv.two_track_clip().data)
+    assert any(f.type is FindingType.HIDDEN_LAYER and "cover picture" in f.detail for f in report.findings)

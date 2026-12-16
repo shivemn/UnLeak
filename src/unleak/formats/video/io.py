@@ -71,6 +71,15 @@ class Info:
     codec: str = ""
     depth: int = 8  # bits per sample
     colour: tuple = ()  # primaries, transfer, matrix, range
+    tracks: int = 1  # video streams that are moving pictures (cover art is not one)
+
+
+def _tracks(c) -> list:
+    """Video streams that are moving pictures: a still attached as cover art is not one."""
+    import av
+
+    attached = getattr(getattr(av.stream, "Disposition", None), "attached_pic", 0)
+    return [s for s in c.streams.video if not (int(getattr(s, "disposition", 0) or 0) & int(attached))]
 
 
 def _open(path: str):
@@ -82,11 +91,15 @@ def _open(path: str):
         raise VideoError("the video could not be read") from exc
 
 
-def probe(path: str) -> Info:
+def probe(path: str, track: int = 0) -> Info:
+    """What video track ``track`` holds (the container's tags and other streams with it)."""
     with _open(path) as c:
-        if not c.streams.video:
+        tracks = _tracks(c)
+        if not tracks:
             raise VideoError("no video stream")
-        v = c.streams.video[0]
+        if track >= len(tracks):
+            raise VideoError(f"no video track {track + 1}")
+        v = tracks[track]
         if v.codec_context is None:
             raise VideoError("the video's codec could not be opened")
         _check_frame(v.codec_context.width, v.codec_context.height)
@@ -107,19 +120,20 @@ def probe(path: str) -> Info:
             float(v.duration * v.time_base) if v.duration else 0.0)
         audio = c.streams.audio[0].codec_context.name if c.streams.audio else None
         extra = [s.type for s in c.streams if s.type not in ("video", "audio")]
-        extra += [f"video #{i + 1}" for i in range(1, len(c.streams.video))]
+        extra += ["cover picture"] * (len(c.streams.video) - len(tracks))
         tags = dict(c.metadata)
         for s in c.streams:
             tags.update({f"{s.type}:{k}": val for k, val in s.metadata.items()})
         fps = float(v.average_rate) if v.average_rate else (frames / duration if duration else 0.0)
         colour = tuple(int(getattr(cc, name) or 0) for name in _COLOUR)
-        return Info(w, h, frames, fps, duration, rotation, audio, extra, tags, cc.name, depth, colour)
+        return Info(w, h, frames, fps, duration, rotation, audio, extra, tags, cc.name, depth, colour,
+                    len(tracks))
 
 
-def frames(path: str) -> Iterator[tuple[int, np.ndarray]]:
-    """(index, RGB frame as displayed) for every frame of the first video stream."""
+def frames(path: str, track: int = 0) -> Iterator[tuple[int, np.ndarray]]:
+    """(index, RGB frame as displayed) for every frame of video track ``track``."""
     with _open(path) as c:
-        v = c.streams.video[0]
+        v = _tracks(c)[track]
         v.thread_type = "AUTO"
         for i, frame in enumerate(c.decode(v)):
             yield i, _upright(frame)
@@ -163,10 +177,10 @@ class _Soundtrack:
             self.out.mux(p)
 
 
-def _first_frame(path: str) -> tuple[int, int]:
-    """(rotation, bits per sample) of the first frame."""
+def _first_frame(path: str, track: int = 0) -> tuple[int, int]:
+    """(rotation, bits per sample) of a track's first frame."""
     with _open(path) as c:
-        for frame in c.decode(video=0):
+        for frame in c.decode(_tracks(c)[track]):
             return int(frame.rotation or 0) % 360, bits(frame)
     return 0, 8
 
@@ -185,72 +199,81 @@ def _upright(frame, fmt: str = "rgb24") -> np.ndarray:
     return np.ascontiguousarray(np.rot90(arr, k)) if k else arr
 
 
-def rewrite(src: str, dst: str, kind: FileKind, paint: Callable[[int, np.ndarray], None],
+class _Track:
+    """One video track being rewritten: its encoder, size and frame count."""
+
+    def __init__(self, out, vin, src: str, n: int, kind: FileKind, threads: int):
+        rotation, depth = _first_frame(src, n)
+        cw, ch = vin.codec_context.width, vin.codec_context.height
+        self.w, self.h = (ch, cw) if rotation in (90, 270) else (cw, ch)
+        even = self.w % 2 == 0 and self.h % 2 == 0
+        # AV1 here takes 4:2:0 only: an odd-sized 10-bit WebM stays 8-bit VP9.
+        deep = depth > 8 and (even or kind is not FileKind.WEBM)
+        codec = output_codec(kind, deep)
+        self.n, self.vin, self.index = n, vin, 0
+        self.out = out.add_stream(codec, rate=vin.average_rate or 30)
+        self.out.time_base = vin.time_base
+        cc = self.out.codec_context
+        cc.time_base = vin.time_base
+        cc.options = dict(ENCODER_OPTIONS[codec])
+        if threads:
+            cc.thread_count = threads
+        if codec == "libx265" and kind in (FileKind.MP4, FileKind.MOV):
+            self.out.codec_tag = "hvc1"
+        for name in _COLOUR:
+            setattr(cc, name, getattr(vin.codec_context, name))
+        cc.width, cc.height = self.w, self.h
+        # 4:2:0 needs even sizes; odd sizes keep full chroma rather than lose a pixel.
+        cc.pix_fmt = ("yuv420p" if even else "yuv444p") + ("10le" if deep else "")
+        self.fmt = "rgb48le" if deep else "rgb24"
+
+
+def rewrite(src: str, dst: str, kind: FileKind, paint: Callable[[int, int, np.ndarray], None],
             keep_audio: bool = True, threads: int = 0, bleeps: list[tuple[float, float]] | None = None) -> None:
-    """Decode ``src``, let ``paint(index, frame)`` edit each displayed frame in place,
-    and encode the result to ``dst`` with the same timestamps.
+    """Decode ``src``, let ``paint(track, index, frame)`` edit each displayed frame of every
+    video track in place, and encode the result to ``dst`` with the same timestamps.
 
     Audio is copied packet for packet, unless ``bleeps`` (seconds) is given: then it is
     decoded, those moments are replaced with a tone, and it is encoded again."""
     import av
 
     with _open(src) as inp:
-        vin = inp.streams.video[0]
-        vin.thread_type = "AUTO"
+        vins = _tracks(inp)
+        for v in vins:
+            v.thread_type = "AUTO"
         ain = inp.streams.audio[0] if (keep_audio and inp.streams.audio) else None
         if ain is not None and kind is FileKind.WEBM and ain.codec_context.name not in WEBM_AUDIO and not bleeps:
             raise VideoError(f"WebM cannot carry {ain.codec_context.name} audio; run with the audio dropped")
         with av.open(dst, "w", format=CONTAINER[kind]) as out:
-            # The size and depth must be set before anything is written, and audio may come first.
-            rotation, depth = _first_frame(src)
-            cw, ch = vin.codec_context.width, vin.codec_context.height
-            w, h = (ch, cw) if rotation in (90, 270) else (cw, ch)
-            even = w % 2 == 0 and h % 2 == 0
-            # AV1 here takes 4:2:0 only: an odd-sized 10-bit WebM stays 8-bit VP9.
-            deep = depth > 8 and (even or kind is not FileKind.WEBM)
-            codec = output_codec(kind, deep)
-            vout = out.add_stream(codec, rate=vin.average_rate or 30)
-            vout.time_base = vin.time_base
-            vout.codec_context.time_base = vin.time_base
-            vout.codec_context.options = dict(ENCODER_OPTIONS[codec])
-            if threads:
-                vout.codec_context.thread_count = threads
-            if codec == "libx265" and kind in (FileKind.MP4, FileKind.MOV):
-                vout.codec_tag = "hvc1"
-            for name in _COLOUR:
-                setattr(vout.codec_context, name, getattr(vin.codec_context, name))
-            vout.codec_context.width, vout.codec_context.height = w, h
-            # 4:2:0 needs even sizes; odd sizes keep full chroma rather than lose a pixel.
-            vout.codec_context.pix_fmt = ("yuv420p" if even else "yuv444p") + ("10le" if deep else "")
-            fmt = "rgb48le" if deep else "rgb24"
+            # Sizes and depths must be set before anything is written, and audio may come first.
+            tracks = {v.index: _Track(out, v, src, n, kind, threads) for n, v in enumerate(vins)}
             sound = _Soundtrack(out, ain, kind, bleeps) if (ain is not None and bleeps) else None
             aout = out.add_stream_from_template(ain) if (ain is not None and sound is None) else None
-            index = 0  # frames come out of the decoder in display order
-            streams = [vin] + ([ain] if ain is not None else [])
-            for packet in inp.demux(*streams):
-                if packet.stream is vin:
-                    for frame in packet.decode():
-                        arr = _upright(frame, fmt)
-                        if arr.shape[:2] != (h, w):
+            for packet in inp.demux(*vins, *([ain] if ain is not None else [])):
+                t = tracks.get(packet.stream.index) if packet.stream.type == "video" else None
+                if t is not None:
+                    for frame in packet.decode():  # frames come out of the decoder in display order
+                        arr = _upright(frame, t.fmt)
+                        if arr.shape[:2] != (t.h, t.w):
                             raise VideoError("the frame size changes mid-video")
-                        paint(index, arr)
-                        index += 1
-                        new = av.VideoFrame.from_ndarray(arr, format=fmt)
+                        paint(t.n, t.index, arr)
+                        t.index += 1
+                        new = av.VideoFrame.from_ndarray(arr, format=t.fmt)
                         new.pts, new.time_base = frame.pts, frame.time_base
                         # The same matrix and range back as on the way in: untouched pixels
                         # return to the numbers they came from.
                         new.colorspace, new.color_range = frame.colorspace, frame.color_range
-                        for p in vout.encode(new):
+                        for p in t.out.encode(new):
                             out.mux(p)
                 elif sound is not None:
                     sound.feed(packet)
                 elif aout is not None and packet.dts is not None:
                     packet.stream = aout
                     out.mux(packet)
-            if index == 0:
-                raise VideoError("no frame of the video could be decoded")
-            for p in vout.encode():
-                out.mux(p)
+            for t in tracks.values():
+                if t.index == 0:
+                    raise VideoError("no frame of the video could be decoded")
+                for p in t.out.encode():
+                    out.mux(p)
             if sound is not None:
                 sound.finish()
-

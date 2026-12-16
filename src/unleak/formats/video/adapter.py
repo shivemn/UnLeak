@@ -12,6 +12,8 @@ every frame, redact them, and check the result by watching it again.
 * Verify decodes the output again and samples it at other moments than Detect
   did, and wherever the picture jumps, so a detector that missed something on one
   frame gets another chance.
+* Every video track is handled this way and kept (part ``video`` for the first,
+  ``video:1`` and so on for the others); a cover picture is dropped.
 """
 
 from __future__ import annotations
@@ -45,8 +47,19 @@ from unleak.formats.base import DetectResult, register
 from unleak.formats.video import io
 from unleak.formats.video import track as T  # noqa: N812
 
-PART = "video"
+PART = "video"  # the first video track; others are "video:1", "video:2" and so on
 AUDIO_PART = "audio"
+
+
+def track_part(n: int) -> str:
+    return PART if n == 0 else f"{PART}:{n}"
+
+
+def track_of(part: str) -> int | None:
+    if part == PART:
+        return 0
+    head, _, n = part.partition(":")
+    return int(n) if head == PART and n.isdigit() else None
 DETECT_SIDE = 960  # faces and plates per frame: smaller is faster, and faces in video are large enough
 OCR_EVERY_S = 1.0
 VERIFY_EVERY_S = 0.5
@@ -166,22 +179,21 @@ class VideoAdapter:
 
     # ---- detect -----------------------------------------------------------------
 
-    def detect(self, data: bytes, options: JobOptions) -> DetectResult:
-        with _Files(data) as f:
-            info = io.probe(f.src)
-            _check_size(info)
-            fps = info.fps or 30.0
-            ocr_every = max(1, round(fps * OCR_EVERY_S))
-            sightings: dict[EntityType, list[T.Sighting]] = defaultdict(list)
-            jumped = _Jumps(fps)
-            for i, img in io.frames(f.src):
-                jump = jumped(img)
-                found, _ = _read_frame(img, faces=True, plates=i % 2 == 0, text=i % ocr_every == 0 or jump,
-                                       entities=options.entities)
-                for d in found:
-                    if options.entities is None or d.entity in options.entities:
-                        sightings[d.entity].append(T.Sighting(i, d.box, d.confidence, d.detector,
-                                                              d.preview, d.secret))
+    def _detect_track(self, src: str, n: int, options: JobOptions) -> tuple[list, list, str, io.Info]:
+        info = io.probe(src, n)
+        _check_size(info)
+        fps = info.fps or 30.0
+        ocr_every = max(1, round(fps * OCR_EVERY_S))
+        sightings: dict[EntityType, list[T.Sighting]] = defaultdict(list)
+        jumped = _Jumps(fps)
+        for i, img in io.frames(src, n):
+            jump = jumped(img)
+            found, _ = _read_frame(img, faces=True, plates=i % 2 == 0, text=i % ocr_every == 0 or jump,
+                                   entities=options.entities)
+            for d in found:
+                if options.entities is None or d.entity in options.entities:
+                    sightings[d.entity].append(T.Sighting(i, d.box, d.confidence, d.detector,
+                                                          d.preview, d.secret))
         visual_gap, text_gap = max(2, round(fps * 0.5)), ocr_every * 2
         tracks = T.link(sightings, {e: (text_gap if e in _TEXT or e is EntityType.QR_CODE else visual_gap)
                                     for e in sightings}, bridge=round(fps * BRIDGE_S))
@@ -189,14 +201,27 @@ class VideoAdapter:
                 for e in sightings}
         segs = T.segments(tracks, hold, max(4, round(fps * 0.25)), info.frames, info.width, info.height)
         detections, secrets = [], []
+        label = "" if info.tracks == 1 else f" (video track {n + 1})"
         for s in segs:
             detections.append(Detection(
-                entity=s.entity, location=Location(part=PART, start=s.start, end=s.end, box=s.box),
+                entity=s.entity, location=Location(part=track_part(n), start=s.start, end=s.end, box=s.box),
                 confidence=min(s.confidence, 0.99), detector=s.detector,
-                preview=f"{s.preview or s.entity.value} {_when(s.start, fps)}-{_when(s.end, fps)}"))
+                preview=f"{s.preview or s.entity.value} {_when(s.start, fps)}-{_when(s.end, fps)}{label}"))
             secrets.append(s.secret or "")
-        extra, notes = [], [f"video: {info.frames} frames, {info.duration:.1f} s at {fps:.2f} fps, "
-                            f"{len(tracks)} track(s)"]
+        note = (f"video{label}: {info.frames} frames, {info.duration:.1f} s at {fps:.2f} fps, "
+                f"{len(tracks)} object track(s)")
+        return detections, secrets, note, info
+
+    def detect(self, data: bytes, options: JobOptions) -> DetectResult:
+        detections, secrets, notes = [], [], []
+        with _Files(data) as f:
+            info = io.probe(f.src)
+            for n in range(info.tracks):
+                found, values, note, _ = self._detect_track(f.src, n, options)
+                detections += found
+                secrets += values
+                notes.append(note)
+        extra = []
         if info.audio and options.drop_audio:
             extra.append(Edit(action=EditAction.REDACT, location=Location(part=AUDIO_PART),
                               reason="audio track removed"))
@@ -217,13 +242,14 @@ class VideoAdapter:
     # ---- apply ------------------------------------------------------------------
 
     def apply(self, data: bytes, plan: Plan) -> bytes:
-        by_frame: dict[int, list[tuple[Box, Edit]]] = defaultdict(list)
+        by_frame: dict[tuple[int, int], list[tuple[Box, Edit]]] = defaultdict(list)
         for e in plan.edits:
             loc = e.location
-            if loc.part != PART or loc.box is None or loc.start is None or loc.end is None:
+            n = track_of(loc.part)
+            if n is None or loc.box is None or loc.start is None or loc.end is None:
                 continue
             for i in range(loc.start, loc.end):
-                by_frame[i].append((loc.box, e))
+                by_frame[(n, i)].append((loc.box, e))
         keep_audio = not any(e.location.part == AUDIO_PART and e.location.start is None for e in plan.edits)
         from unleak.formats.audio.adapter import ranges
 
@@ -231,9 +257,9 @@ class VideoAdapter:
 
         from unleak.formats.image import paint
 
-        def painter(i: int, arr: np.ndarray) -> None:
+        def painter(n: int, i: int, arr: np.ndarray) -> None:
             h, w = arr.shape[:2]
-            for box, e in by_frame.get(i, ()):
+            for box, e in by_frame.get((n, i), ()):
                 rect = paint.clamp_box(box, w, h)
                 if e.style is RedactStyle.BLUR and e.entity is EntityType.FACE:
                     paint.blur(arr, rect)
@@ -247,35 +273,45 @@ class VideoAdapter:
 
     # ---- verify -----------------------------------------------------------------
 
+    @staticmethod
+    def _verify_track(src: str, n: int, seen_text: list[str]) -> list[Finding]:
+        from unleak.formats.pdf.scan import compact
+
+        info = io.probe(src, n)
+        fps = info.fps or 30.0
+        every = max(1, round(fps * VERIFY_EVERY_S))
+        offset = every // 2  # between the frames Detect read text on
+        half = max(every, round(fps * 0.25))
+        label = "" if info.tracks == 1 else f" in video track {n + 1}"
+        findings = []
+        jumped = _Jumps(fps)
+        for i, img in io.frames(src, n):
+            if jumped(img) is False and (i - offset) % every:
+                continue
+            found, rows = _read_frame(img, faces=True, plates=True, text=True, entities=None, face_score=0.75)
+            seen_text.append(compact(" ".join(r.text for r in rows)))
+            h, w = img.shape[:2]
+            for d in found:
+                if d.entity is EntityType.PLATE and d.confidence < 0.35:
+                    continue
+                box = T._union([d.box], 0.1, w, h)
+                findings.append(Finding(
+                    type=FindingType.REMAINING_PII, severity=Severity.MEDIUM,
+                    location=Location(part=track_part(n), start=max(0, i - half),
+                                      end=min(info.frames, i + half + 1), box=box),
+                    detail=f"visible {d.entity.value} at {_when(i, fps)}{label}", preview=d.preview))
+        return findings
+
     def verify(self, data: bytes, secrets: list[str]) -> VerifyReport:
         from unleak.formats.pdf.scan import compact
 
         findings = []
+        seen_text = []
         with _Files(data) as f:
             info = io.probe(f.src)
             findings += _metadata_findings(info)
-            fps = info.fps or 30.0
-            every = max(1, round(fps * VERIFY_EVERY_S))
-            offset = every // 2  # between the frames Detect read text on
-            half = max(every, round(fps * 0.25))
-            seen_text = []
-            jumped = _Jumps(fps)
-            for i, img in io.frames(f.src):
-                if jumped(img) is False and (i - offset) % every:
-                    continue
-                found, rows = _read_frame(img, faces=True, plates=True, text=True, entities=None,
-                                          face_score=0.75)
-                seen_text.append(compact(" ".join(r.text for r in rows)))
-                h, w = img.shape[:2]
-                for d in found:
-                    if d.entity is EntityType.PLATE and d.confidence < 0.35:
-                        continue
-                    box = T._union([d.box], 0.1, w, h)
-                    findings.append(Finding(
-                        type=FindingType.REMAINING_PII, severity=Severity.MEDIUM,
-                        location=Location(part=PART, start=max(0, i - half), end=min(info.frames, i + half + 1),
-                                          box=box),
-                        detail=f"visible {d.entity.value} at {_when(i, fps)}", preview=d.preview))
+            for n in range(info.tracks):
+                findings += self._verify_track(f.src, n, seen_text)
             if info.audio and _speech_available():
                 from unleak.formats.audio import adapter as audio
                 from unleak.formats.audio import io as audio_io
@@ -303,7 +339,9 @@ class VideoAdapter:
                 kept = ib.depth >= ia.depth and ia.colour[:3] == ib.colour[:3]
                 notes.append(f"{ia.depth}-bit video, colour {ia.colour[:3]}: "
                              + ("depth and colour kept" if kept else f"now {ib.depth}-bit, colour {ib.colour[:3]}"))
-            same = (ia.width, ia.height, ia.frames) == (ib.width, ib.height, ib.frames)
+            same = (ia.width, ia.height, ia.frames, ia.tracks) == (ib.width, ib.height, ib.frames, ib.tracks)
+            if ia.tracks > 1:
+                notes.append(f"{ib.tracks} of {ia.tracks} video tracks kept, each redacted")
             notes.append(f"{ib.frames} frames at {ib.width}x{ib.height}" if same else
                          f"frames or size changed: {ia.frames} at {ia.width}x{ia.height} -> "
                          f"{ib.frames} at {ib.width}x{ib.height}")

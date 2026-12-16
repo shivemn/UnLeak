@@ -168,3 +168,37 @@ def hdr_clip(container: str = "mp4") -> Clip:
             data = f.read()
     faces, card = _faces_and_card()
     return Clip(data, [AADHAAR, PHONE], faces, card)
+
+
+def two_track_clip() -> Clip:
+    """An MP4 with two video tracks, as some phones and screen recorders write: the scene, and
+    the scene played backwards (so the card shows at other moments), and a cover picture."""
+    import av
+
+    frames = list(_frames())
+    second = frames[::-1]
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "clip.mp4")
+        with av.open(path, "w") as out:
+            tracks = []
+            for _ in range(2):
+                v = out.add_stream("libx264", rate=FPS)
+                v.codec_context.width, v.codec_context.height, v.codec_context.pix_fmt = W, H, "yuv420p"
+                tracks.append(v)
+            cover = out.add_stream("mjpeg")
+            cover.codec_context.width, cover.codec_context.height, cover.codec_context.pix_fmt = 64, 64, "yuvj420p"
+            cover.disposition = av.stream.Disposition.attached_pic
+            for v, seq in zip(tracks, (frames, second), strict=True):
+                for arr in seq:
+                    for p in v.encode(av.VideoFrame.from_ndarray(arr, format="rgb24")):
+                        out.mux(p)
+                for p in v.encode():
+                    out.mux(p)
+            for p in cover.encode(av.VideoFrame.from_ndarray(np.zeros((64, 64, 3), np.uint8), format="rgb24")):
+                out.mux(p)
+            for p in cover.encode():
+                out.mux(p)
+        with open(path, "rb") as f:
+            data = f.read()
+    faces, card = _faces_and_card()
+    return Clip(data, [AADHAAR, PHONE], faces, card)
