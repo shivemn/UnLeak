@@ -13,6 +13,7 @@ import multiprocessing as mp
 import os
 import signal
 import socket
+import sys
 import time
 
 from unleak.core.contracts import TaskMessage
@@ -44,11 +45,15 @@ class StageLimit(RuntimeError):
 def _limit(memory_mb: int, cpu_s: int, threads: int = 1) -> None:
     try:
         import resource
-
-        resource.setrlimit(resource.RLIMIT_AS, (memory_mb << 20, memory_mb << 20))
-        resource.setrlimit(resource.RLIMIT_CPU, (cpu_s, cpu_s))
-    except (ImportError, ValueError, OSError):  # not available on this platform
-        pass
+    except ImportError:  # not available on this platform
+        resource = None
+    if resource is not None:
+        # Each on its own: one that cannot be set must not leave the other unset.
+        for name, value in (("RLIMIT_AS", memory_mb << 20), ("RLIMIT_CPU", cpu_s)):
+            try:
+                resource.setrlimit(getattr(resource, name), (value, value))
+            except (ValueError, OSError) as exc:
+                print(f"unleak: could not set {name} to {value}: {exc}", file=sys.stderr)
     n = str(threads)
     os.environ.update(OMP_NUM_THREADS=n, OPENBLAS_NUM_THREADS=n, MKL_NUM_THREADS=n)
 
