@@ -2,6 +2,8 @@
 
 * Frames are handed out as the viewer sees them (rotation applied) and written
   that way, with no rotation flag left to trip up a player.
+* 10-bit and HDR video stays 10-bit, with its colour primaries, transfer curve and
+  matrix (HEVC Main 10; WebM as AV1). Frames are painted at 16 bits per channel.
 * Every frame keeps its timestamp, so variable frame rates and the audio stay in sync.
 * Audio is copied packet for packet (bit-identical), or dropped on request.
 * Nothing else is carried over: container and stream metadata (GPS location,
@@ -22,11 +24,19 @@ from unleak.core.contracts import FileKind
 # Output container and video codec per input kind.
 CONTAINER = {FileKind.MP4: "mp4", FileKind.MOV: "mov", FileKind.MKV: "matroska", FileKind.WEBM: "webm"}
 CODEC = {FileKind.MP4: "libx264", FileKind.MOV: "libx264", FileKind.MKV: "libx264", FileKind.WEBM: "libvpx-vp9"}
+# 10-bit and HDR video stays 10-bit: HEVC Main 10, which is what phones record HDR in (and
+# tagged hvc1, which Apple players need); WebM, whose VP9 here is 8-bit only, as AV1.
+DEEP_CODEC = {FileKind.MP4: "libx265", FileKind.MOV: "libx265", FileKind.MKV: "libx265", FileKind.WEBM: "libsvtav1"}
 # Visually lossless at normal viewing; redacted areas are solid anyway.
 ENCODER_OPTIONS = {
     "libx264": {"crf": "18", "preset": "fast"},
     "libvpx-vp9": {"crf": "30", "b": "0", "deadline": "good", "cpu-used": "4", "row-mt": "1"},
+    "libx265": {"crf": "18", "preset": "fast", "x265-params": "log-level=error"},
+    "libsvtav1": {"crf": "28", "preset": "8"},
 }
+# How the picture's numbers become colours: carried over, so HDR (BT.2020 with PQ or HLG)
+# stays HDR instead of being shown as washed-out SDR.
+_COLOUR = ("color_primaries", "color_trc", "colorspace", "color_range")
 WEBM_AUDIO = {"opus", "vorbis"}
 
 
@@ -58,6 +68,9 @@ class Info:
     audio: str | None  # codec name of the first audio stream
     extra_streams: list[str]  # subtitle, data and attachment streams (never written out)
     metadata: dict[str, str]  # container and stream tags
+    codec: str = ""
+    depth: int = 8  # bits per sample
+    colour: tuple = ()  # primaries, transfer, matrix, range
 
 
 def _open(path: str):
@@ -77,11 +90,11 @@ def probe(path: str) -> Info:
         if v.codec_context is None:
             raise VideoError("the video's codec could not be opened")
         _check_frame(v.codec_context.width, v.codec_context.height)
-        frames, rotation, limit = 0, 0, max_seconds()
+        frames, rotation, depth, limit = 0, 0, 8, max_seconds()
         # The container's duration and size can lie: count and measure what is decoded.
         for frame in c.decode(v):
             if frames == 0:
-                rotation = int(frame.rotation or 0) % 360
+                rotation, depth = int(frame.rotation or 0) % 360, bits(frame)
             frames += 1
             _check_frame(frame.width, frame.height)
             if frames > limit * MAX_FPS or (frame.time is not None and frame.time > limit + 1):
@@ -99,7 +112,8 @@ def probe(path: str) -> Info:
         for s in c.streams:
             tags.update({f"{s.type}:{k}": val for k, val in s.metadata.items()})
         fps = float(v.average_rate) if v.average_rate else (frames / duration if duration else 0.0)
-        return Info(w, h, frames, fps, duration, rotation, audio, extra, tags)
+        colour = tuple(int(getattr(cc, name) or 0) for name in _COLOUR)
+        return Info(w, h, frames, fps, duration, rotation, audio, extra, tags, cc.name, depth, colour)
 
 
 def frames(path: str) -> Iterator[tuple[int, np.ndarray]]:
@@ -149,15 +163,24 @@ class _Soundtrack:
             self.out.mux(p)
 
 
-def _first_rotation(path: str) -> int:
+def _first_frame(path: str) -> tuple[int, int]:
+    """(rotation, bits per sample) of the first frame."""
     with _open(path) as c:
         for frame in c.decode(video=0):
-            return int(frame.rotation or 0) % 360
-    return 0
+            return int(frame.rotation or 0) % 360, bits(frame)
+    return 0, 8
 
 
-def _upright(frame) -> np.ndarray:
-    arr = frame.to_ndarray(format="rgb24")
+def bits(frame) -> int:
+    return max((c.bits for c in frame.format.components), default=8)
+
+
+def output_codec(kind: FileKind, deep: bool) -> str:
+    return DEEP_CODEC[kind] if deep else CODEC[kind]
+
+
+def _upright(frame, fmt: str = "rgb24") -> np.ndarray:
+    arr = frame.to_ndarray(format=fmt)
     k = (int(frame.rotation or 0) % 360) // 90  # rotation is anticlockwise
     return np.ascontiguousarray(np.rot90(arr, k)) if k else arr
 
@@ -178,20 +201,28 @@ def rewrite(src: str, dst: str, kind: FileKind, paint: Callable[[int, np.ndarray
         if ain is not None and kind is FileKind.WEBM and ain.codec_context.name not in WEBM_AUDIO and not bleeps:
             raise VideoError(f"WebM cannot carry {ain.codec_context.name} audio; run with the audio dropped")
         with av.open(dst, "w", format=CONTAINER[kind]) as out:
-            codec = CODEC[kind]
+            # The size and depth must be set before anything is written, and audio may come first.
+            rotation, depth = _first_frame(src)
+            cw, ch = vin.codec_context.width, vin.codec_context.height
+            w, h = (ch, cw) if rotation in (90, 270) else (cw, ch)
+            even = w % 2 == 0 and h % 2 == 0
+            # AV1 here takes 4:2:0 only: an odd-sized 10-bit WebM stays 8-bit VP9.
+            deep = depth > 8 and (even or kind is not FileKind.WEBM)
+            codec = output_codec(kind, deep)
             vout = out.add_stream(codec, rate=vin.average_rate or 30)
             vout.time_base = vin.time_base
             vout.codec_context.time_base = vin.time_base
             vout.codec_context.options = dict(ENCODER_OPTIONS[codec])
             if threads:
                 vout.codec_context.thread_count = threads
-            # The size must be set before anything is written, and audio may come first.
-            rotation = _first_rotation(src)
-            cw, ch = vin.codec_context.width, vin.codec_context.height
-            w, h = (ch, cw) if rotation in (90, 270) else (cw, ch)
+            if codec == "libx265" and kind in (FileKind.MP4, FileKind.MOV):
+                vout.codec_tag = "hvc1"
+            for name in _COLOUR:
+                setattr(vout.codec_context, name, getattr(vin.codec_context, name))
             vout.codec_context.width, vout.codec_context.height = w, h
             # 4:2:0 needs even sizes; odd sizes keep full chroma rather than lose a pixel.
-            vout.codec_context.pix_fmt = "yuv420p" if w % 2 == 0 and h % 2 == 0 else "yuv444p"
+            vout.codec_context.pix_fmt = ("yuv420p" if even else "yuv444p") + ("10le" if deep else "")
+            fmt = "rgb48le" if deep else "rgb24"
             sound = _Soundtrack(out, ain, kind, bleeps) if (ain is not None and bleeps) else None
             aout = out.add_stream_from_template(ain) if (ain is not None and sound is None) else None
             index = 0  # frames come out of the decoder in display order
@@ -199,13 +230,16 @@ def rewrite(src: str, dst: str, kind: FileKind, paint: Callable[[int, np.ndarray
             for packet in inp.demux(*streams):
                 if packet.stream is vin:
                     for frame in packet.decode():
-                        arr = _upright(frame)
+                        arr = _upright(frame, fmt)
                         if arr.shape[:2] != (h, w):
                             raise VideoError("the frame size changes mid-video")
                         paint(index, arr)
                         index += 1
-                        new = av.VideoFrame.from_ndarray(arr, format="rgb24")
+                        new = av.VideoFrame.from_ndarray(arr, format=fmt)
                         new.pts, new.time_base = frame.pts, frame.time_base
+                        # The same matrix and range back as on the way in: untouched pixels
+                        # return to the numbers they came from.
+                        new.colorspace, new.color_range = frame.colorspace, frame.color_range
                         for p in vout.encode(new):
                             out.mux(p)
                 elif sound is not None:

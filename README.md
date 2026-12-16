@@ -103,6 +103,13 @@ redaction deletes the image pixels under them, whatever the image's encoding
 
 ### Video
 
+- **10-bit and HDR stay so.** A 10-bit video (HDR10, HLG)
+  is painted at 16 bits per channel and written back as 10-bit HEVC (tagged hvc1, as
+  Apple players need; WebM as 10-bit AV1), with its colour primaries, transfer curve,
+  matrix and range, so HDR is not shown washed out. Untouched frames come back with
+  the same values. Static HDR metadata (mastering display, light levels) is not carried
+  over, nor is Dolby Vision's own metadata (an iPhone's Dolby Vision video plays as
+  its HLG base layer); players fall back to their defaults.
 - **Every frame, not a sample.** Faces are looked for in every frame, number
   plates in every second frame, and on-screen text and QR codes about once a
   second (OCR is slow), and also wherever part of the picture jumps from one frame
@@ -536,7 +543,7 @@ repository.
   without the model the result says that names were not checked.
 - Video: text that fades in, or that appears during a fast pan when the extra
   readings are used up, is read only at the regular moments, about once a second.
-  HDR and 10-bit video come back as 8-bit SDR. Only the first video stream is kept.
+  Only the first video stream is kept.
 - Images: number plates use a stopgap open model (open-image-models, YOLOv9 tiny),
   and screenshot avatars are found with circle detection.
 - Signatures: the detector learned only from synthetic pages; its scores on real

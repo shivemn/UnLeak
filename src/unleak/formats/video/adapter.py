@@ -297,8 +297,12 @@ class VideoAdapter:
     def quality(self, original: bytes, output: bytes, plan: Plan) -> QualityReport:
         with _Files(original) as a, _Files(output) as b:
             ia, ib = io.probe(a.src), io.probe(b.src)
-            notes = [f"re-encoded with {io.CODEC[self.kind]}: untouched areas look the same but are not "
+            notes = [f"re-encoded as {ib.codec} ({ib.depth}-bit): untouched areas look the same but are not "
                      "bit-identical"]
+            if ia.depth > 8 or ia.colour[:3] != ib.colour[:3]:
+                kept = ib.depth >= ia.depth and ia.colour[:3] == ib.colour[:3]
+                notes.append(f"{ia.depth}-bit video, colour {ia.colour[:3]}: "
+                             + ("depth and colour kept" if kept else f"now {ib.depth}-bit, colour {ib.colour[:3]}"))
             same = (ia.width, ia.height, ia.frames) == (ib.width, ib.height, ib.frames)
             notes.append(f"{ib.frames} frames at {ib.width}x{ib.height}" if same else
                          f"frames or size changed: {ia.frames} at {ia.width}x{ia.height} -> "

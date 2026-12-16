@@ -279,3 +279,23 @@ def test_reads_between_the_regular_ones_are_limited():
     jumps = _Jumps(fps=30)
     hits = sum(jumps(rng.integers(0, 255, (360, 640, 3), dtype=np.uint8)) for _ in range(300))  # 10 s of noise
     assert hits <= 10 + _Jumps.BURST
+
+
+# ---- 10-bit and HDR ---------------------------------------------------------------------
+
+@pytest.mark.parametrize(("container", "decoders"), [("mp4", {"hevc"}), ("webm", {"av1", "libdav1d", "libaom-av1"})])
+def test_hdr_video_stays_10_bit_hdr(container, decoders):
+    hdr = cv.hdr_clip(container)
+    before = _probe(hdr.data)
+    assert before.depth == 10 and before.colour == cv.HDR10
+    result = pipeline.remove(hdr.data)
+    assert result.verify.clean
+    after = _probe(result.output)
+    assert after.codec in decoders and after.depth == 10 and after.colour == cv.HDR10
+    assert after.frames == before.frames and (after.width, after.height) == (before.width, before.height)
+    assert any("depth and colour kept" in n for n in result.quality.notes), result.quality.notes
+    if container == "mp4":
+        import av
+
+        with _File(result.output) as path, av.open(path) as c:
+            assert c.streams.video[0].codec_tag == "hvc1"  # what Apple players need for HEVC

@@ -136,3 +136,35 @@ def flash_clip() -> Clip:
     """The card shown for only 0.3 s, at no moment the regular reads look at."""
     data = _encode("mp4", "libx264", audio=False, gps=False, card=FLASH)
     return Clip(data, [AADHAAR], {}, FLASH)
+
+
+HDR10 = (9, 16, 9, 1)  # BT.2020 primaries, PQ transfer, BT.2020 matrix, limited range
+
+
+def hdr_clip(container: str = "mp4") -> Clip:
+    """The scene as 10-bit HDR10: HEVC Main 10 in MP4, AV1 in WebM (as phones and the web
+    carry HDR). Only the numbers' meaning is HDR; the picture is the usual one, at 16 bits."""
+    import av
+
+    codec = {"webm": "libsvtav1"}.get(container, "libx265")
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, f"clip.{container}")
+        with av.open(path, "w") as out:
+            v = out.add_stream(codec, rate=FPS)
+            v.codec_context.width, v.codec_context.height, v.codec_context.pix_fmt = W, H, "yuv420p10le"
+            cc = v.codec_context
+            cc.color_primaries, cc.color_trc, cc.colorspace, cc.color_range = HDR10
+            if codec == "libx265":
+                cc.options = {"x265-params": "log-level=error", "preset": "ultrafast"}
+            else:
+                cc.options = {"preset": "12"}
+            for arr in _frames():
+                frame = av.VideoFrame.from_ndarray(arr.astype(np.uint16) * 257, format="rgb48le")
+                for p in v.encode(frame):
+                    out.mux(p)
+            for p in v.encode():
+                out.mux(p)
+        with open(path, "rb") as f:
+            data = f.read()
+    faces, card = _faces_and_card()
+    return Clip(data, [AADHAAR, PHONE], faces, card)
