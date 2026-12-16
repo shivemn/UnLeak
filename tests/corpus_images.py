@@ -215,12 +215,53 @@ def transparent_png() -> Sample:
 
 
 
-def cmyk_jpeg() -> Sample:
+
+def cmyk_jpeg(ycck: bool = False) -> Sample:
     """The photo scene as a print-ready CMYK JPEG, as Pillow writes it (Adobe, inverted),
-    with its own (non-default) quantisation tables and 4:2:0 chroma."""
+    with its own (non-default) quantisation tables; or as YCCK (Photoshop's default): the
+    same picture with every block rebuilt from YCbCr and black and the Adobe marker saying
+    so (needs a jpeglib that writes all four components)."""
     from unleak.formats.image import jpeg
 
     arr, _ = _scene()
     buf = io.BytesIO()
     Image.fromarray(jpeg.ink_to_rgb(jpeg.rgb_to_ink(arr))).convert("CMYK").save(buf, "JPEG", quality=83)
-    return Sample(buf.getvalue(), [PHONE])
+    data = buf.getvalue()
+    if not ycck:
+        return Sample(data, [PHONE])
+    import os
+    import tempfile
+
+    import jpeglib
+
+    with tempfile.TemporaryDirectory() as tmp:
+        src, dst = os.path.join(tmp, "a.jpg"), os.path.join(tmp, "b.jpg")
+        with open(src, "wb") as f:
+            f.write(data)
+        j = jpeglib.read_dct(src)
+        with Image.open(io.BytesIO(data)) as im:
+            ink = np.array(im)
+        h, w = ink.shape[:2]
+        jpeg._requantise(j, ink, [(0, 0, w, h)], jpeg._cmyk_planes(2))  # every block, as YCbCr and K
+        for m in j.markers:
+            c = bytearray(m.content)
+            if str(m.type) == "JPEG_APP14" and c[:5] == b"Adobe":
+                c[11] = 2  # YCCK
+                m.content = bytes(c)
+        j.write_dct(dst)
+        with open(dst, "rb") as f:
+            out = f.read()
+    # libjpeg adds an Adobe marker of its own for the source's colour space (plain CMYK): take
+    # it out, so that one marker, saying YCCK, is left.
+    return Sample(_drop_app14(out, transform=0), [PHONE])
+
+
+def _drop_app14(data: bytes, transform: int) -> bytes:
+    pos = 2
+    while pos + 4 <= len(data) and data[pos] == 0xFF and data[pos + 1] != 0xDA:  # up to the scan
+        length = int.from_bytes(data[pos + 2:pos + 4], "big")
+        seg = data[pos + 4:pos + 2 + length]
+        if data[pos + 1] == 0xEE and seg[:5] == b"Adobe" and len(seg) > 11 and seg[11] == transform:
+            return data[:pos] + data[pos + 2 + length:]
+        pos += 2 + length
+    return data

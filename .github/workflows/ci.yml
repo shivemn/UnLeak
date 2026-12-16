@@ -30,6 +30,23 @@ jobs:
             ~/.cache/unleak/fonts
           key: models-${{ runner.arch }}-${{ hashFiles('src/unleak/formats/audio/speech.py', 'src/unleak/formats/image/models.py', 'src/unleak/core/pii/names.py', 'src/unleak/training/signatures.py', 'src/unleak/formats/image/signature.py') }}
       - run: unleak models --speech --names --signatures
+      # jpeglib with the fix the Docker image builds (deploy/jpeglib-write-all-components.patch),
+      # built once per architecture and cached: about four minutes to compile.
+      - uses: actions/cache@v5
+        with:
+          path: ~/jpeglib-wheel
+          key: jpeglib-${{ runner.arch }}-${{ hashFiles('deploy/jpeglib-write-all-components.patch', 'Dockerfile') }}
+      - name: jpeglib with the four-component fix
+        run: |
+          if ! ls ~/jpeglib-wheel/*.whl > /dev/null 2>&1; then
+            commit=$(sed -n 's/^ARG JPEGLIB_COMMIT=//p' Dockerfile)
+            git init -q "$RUNNER_TEMP/jpeglib" && cd "$RUNNER_TEMP/jpeglib"
+            git fetch -q --depth 1 https://github.com/martinbenes1996/jpeglib "$commit" && git checkout -q FETCH_HEAD
+            git apply "$GITHUB_WORKSPACE/deploy/jpeglib-write-all-components.patch"
+            pip wheel -q --no-deps --wheel-dir ~/jpeglib-wheel . && cd "$GITHUB_WORKSPACE"
+          fi
+          pip install --force-reinstall --no-deps ~/jpeglib-wheel/*.whl
+          python -c "from unleak.formats.image import jpeg; assert jpeg.writes_all_components()"
       - run: ruff check src tests scripts
       # nsjail, for the sandbox tests (Ubuntu 24.04 restricts user namespaces by default).
       - name: Build nsjail

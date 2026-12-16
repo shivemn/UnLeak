@@ -314,10 +314,10 @@ class ImageAdapter:
         if a.size != b.size:
             return QualityReport(untouched_identical=False, notes=(*notes, "resolution changed"))
         if kind_in is FileKind.JPEG and kind_out is FileKind.JPEG:
-            if jpeg.is_cmyk(original):
+            if jpeg.is_cmyk(original) and not jpeg.cmyk_block_editable():
                 notes.append("CMYK JPEG re-encoded as CMYK with its own quantisation tables, subsampling "
                              "and colour profile: untouched areas are close to, not bit-identical with, "
-                             "the original (block-level editing of CMYK is not possible with jpeglib 1.0.2)")
+                             "the original (this jpeglib loses edits to black; Unleak's image has the fix)")
                 return QualityReport(untouched_identical=False, notes=tuple(notes))
             if not jpeg.available():
                 notes.append("re-encoded at quality 95: block-level JPEG editing needs jpeglib, "

@@ -22,8 +22,9 @@ RUN git clone --depth 1 --branch 3.6 https://github.com/google/nsjail /nsjail \
 FROM python:3.12-slim AS build
 ARG SHIELD
 ARG NAMES
-# jpeglib (block-level JPEG editing) at its 1.0.2 release. It has no ARM64 wheel and its
-# PyPI source lacks its C headers, so on ARM64 it is built from the GitHub source.
+# jpeglib (block-level JPEG editing) at its 1.0.2 release, built from its GitHub source with
+# deploy/jpeglib-write-all-components.patch (its PyPI source lacks its C headers, and it has
+# no ARM64 wheel).
 ARG JPEGLIB_COMMIT=039804ffb96d30cae7c00d76c4c029f4caa73af1
 # A compiler and git, for the dependencies that build from source on ARM64 (Oracle A1).
 RUN apt-get update && apt-get install -y --no-install-recommends build-essential git \
@@ -34,10 +35,14 @@ COPY src ./src
 RUN extras=server; [ "$SHIELD" = 1 ] && extras=$extras,shield; [ "$NAMES" = 1 ] && extras=$extras,ner; \
     pip wheel --no-cache-dir --wheel-dir /wheels \
       --extra-index-url https://download.pytorch.org/whl/cpu ".[$extras]"
-RUN if [ "$(uname -m)" = aarch64 ]; then \
-      pip wheel --no-cache-dir --no-deps --wheel-dir /wheels \
-        "jpeglib @ git+https://github.com/martinbenes1996/jpeglib@$JPEGLIB_COMMIT"; \
-    fi
+# jpeglib from its source on both architectures, with a one-line fix: as published it
+# writes only three components' coefficients, so edits to a CMYK file's black would be lost.
+COPY deploy/jpeglib-write-all-components.patch /tmp/
+RUN rm -f /wheels/jpeglib-*.whl \
+ && git init -q /tmp/jpeglib && cd /tmp/jpeglib \
+ && git fetch -q --depth 1 https://github.com/martinbenes1996/jpeglib "$JPEGLIB_COMMIT" \
+ && git checkout -q FETCH_HEAD && git apply /tmp/jpeglib-write-all-components.patch \
+ && pip wheel --no-cache-dir --no-deps --wheel-dir /wheels /tmp/jpeglib
 
 FROM python:3.12-slim
 ARG SHIELD
@@ -56,8 +61,8 @@ RUN --mount=type=bind,from=build,source=/wheels,target=/wheels \
     [ "$SPEECH" = 1 ] && models="$models --speech"; \
     [ "$NAMES" = 1 ] && extras=$extras,ner && models="$models --names"; \
     pip install --no-cache-dir --no-index --find-links=/wheels "unleak[$extras]" \
- && if [ "$(uname -m)" = aarch64 ]; then \
-      pip install --no-cache-dir --no-index --no-deps --find-links=/wheels jpeglib; fi \
+ && pip install --no-cache-dir --no-index --no-deps --find-links=/wheels jpeglib \
+ && python -c "from unleak.formats.image import jpeg; assert jpeg.writes_all_components(), 'jpeglib without the fix'" \
  && unleak models $models && chmod -R a+rX /models \
  && useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin unleak \
  && mkdir /scratch && chown unleak /scratch && chmod 700 /scratch \

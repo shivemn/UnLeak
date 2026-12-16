@@ -1,0 +1,11 @@
+--- a/src/jpeglib/cjpeglib/cjpeglib_dct.cpp
++++ b/src/jpeglib/cjpeglib/cjpeglib_dct.cpp
+@@ -284,7 +284,7 @@
+ 		JBLOCKARRAY buffer_one;
+ 		JCOEFPTR blockptr_one;
+ 		short *dct[4] = {Y, Cb, Cr, K};
+-		for (int ch = 0; ch < 3; ch++) { // channel iterator
++		for (int ch = 0; ch < cinfo_out.num_components && ch < 4; ch++) { // channel iterator: K too
+ 			if (dct[ch] == NULL) continue;
+ 			jpeg_component_info *comp_ptr = cinfo_out.comp_info + ch;
+ 			int Hblocks = comp_ptr->height_in_blocks; // max height

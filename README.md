@@ -557,16 +557,16 @@ repository.
   missed by OCR at 1280 px. Review mode shows what was found before anything is
   applied.
 - Images: jpeglib (block-level JPEG editing) publishes no ARM64 wheel and its
-  PyPI source does not build (its C headers are missing). The Docker image builds
-  it from its GitHub source, so the ARM64 image edits JPEGs block by block; a
-  plain `pip install` on ARM64 leaves it out and re-encodes JPEGs at quality 95,
-  which the quality report says.
-- Images: CMYK JPEGs (print files) stay CMYK but cannot be edited block by block:
-  jpeglib 1.0.2 writes only three components' coefficients and keeps the black one
-  from the source. They are re-encoded with their own quantisation tables,
-  subsampling and colour profile, only the painted pixels turned back into ink, so
-  untouched areas are close to, not bit-identical with, the original (the quality
-  report says so).
+  PyPI source does not build (its C headers are missing). As published (1.0.2) it
+  also writes only the first three components' coefficients, so an edit to a CMYK
+  file's black would be lost. The Docker image and CI build it from its GitHub
+  source with a one-line fix (`deploy/jpeglib-write-all-components.patch`), on
+  both architectures, so CMYK print files (plain or YCCK) are edited block by block
+  like any other JPEG. A plain `pip install` gets the published jpeglib: Unleak
+  checks it once, and then re-encodes CMYK files (still CMYK, with their own
+  quantisation tables, subsampling and colour profile; untouched areas close to,
+  not bit-identical with, the original); on ARM64 it leaves jpeglib out and
+  re-encodes JPEGs at quality 95. The quality report says which happened.
   Multi-page TIFFs (fax and scanner output) are read page by page, up to 200 pages.
 
 - Scanned PDFs: OCR reads print down to about 7 pt at 200 dpi; handwriting,

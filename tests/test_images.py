@@ -327,24 +327,50 @@ def test_a_fax_tiff_compressed_with_ccitt_is_read():
 
 # ---- CMYK ---------------------------------------------------------------------------
 
-def test_a_cmyk_jpeg_stays_cmyk_with_its_own_tables():
-    """Print files are not turned into RGB: re-encoded as CMYK with the file's own tables, a
-    black fill is pure black ink, and untouched areas stay close to the original."""
+needs_full_jpeglib = pytest.mark.skipif(not jpeg.writes_all_components(),
+                                        reason="this jpeglib loses edits to a fourth component (unpatched 1.0.2)")
+
+
+def _black_inside(sample, result) -> np.ndarray:
+    edit = next(e for e in result.plan.edits if e.location.box is not None and e.entity is EntityType.PHONE)
+    x0, y0, x1, y1 = (int(v) for v in (edit.location.box.x0, edit.location.box.y0,
+                                        edit.location.box.x1, edit.location.box.y1))
+    return np.asarray(Image.open(io.BytesIO(result.output))).astype(int)[y0 + 8:y1 - 8, x0 + 8:x1 - 8]
+
+
+@needs_full_jpeglib
+@pytest.mark.parametrize("ycck", [False, True])
+def test_a_cmyk_jpeg_is_edited_block_by_block(ycck):
+    """Print files (plain CMYK, or YCCK as Photoshop writes them) stay CMYK, and only the
+    blocks under a redaction change: every other block is bit-identical."""
+    sample = ci.cmyk_jpeg(ycck=ycck)
+    result = pipeline.remove(sample.data)
+    assert result.verify.clean
+    assert result.quality.untouched_identical, result.quality.notes
+    assert any("every other block is bit-identical" in n for n in result.quality.notes)
+    diff, total = jpeg.block_diff(sample.data, result.output)
+    assert 0 < diff < total * 0.2
+    a, b = Image.open(io.BytesIO(sample.data)), Image.open(io.BytesIO(result.output))
+    assert b.mode == "CMYK" and a.size == b.size and a.quantization == b.quantization
+    inside = _black_inside(sample, result)
+    # Black ink and no colour (block edges ring a little).
+    assert np.median(inside[..., 3]) > 245 and np.median(inside[..., :3]) < 10
+
+
+def test_a_cmyk_jpeg_stays_cmyk_where_jpeglib_cannot_write_black(monkeypatch):
+    """With the published jpeglib, which loses edits to the black component, a CMYK file is
+    re-encoded instead: still CMYK, with its own tables, untouched areas close."""
+    monkeypatch.setattr(jpeg, "writes_all_components", lambda: False)
     sample = ci.cmyk_jpeg()
     result = pipeline.remove(sample.data)
     assert result.verify.clean
     assert any("CMYK JPEG re-encoded as CMYK" in n for n in result.quality.notes)
     a, b = Image.open(io.BytesIO(sample.data)), Image.open(io.BytesIO(result.output))
     assert b.mode == "CMYK" and a.size == b.size and a.quantization == b.quantization
-    edit = next(e for e in result.plan.edits if e.location.box is not None and e.entity is EntityType.PHONE)
-    x0, y0, x1, y1 = (int(v) for v in (edit.location.box.x0, edit.location.box.y0,
-                                        edit.location.box.x1, edit.location.box.y1))
-    before, after = np.asarray(a).astype(int), np.asarray(b).astype(int)
-    inside = after[y0 + 8:y1 - 8, x0 + 8:x1 - 8]
-    # Black ink and no colour (compression rings a little near the box's edges).
+    inside = _black_inside(sample, result)
     assert np.median(inside[..., 3]) > 245 and np.median(inside[..., :3]) < 10
     far = (slice(700, 1000), slice(100, 600))  # nowhere near any redaction
-    assert np.abs(before[far] - after[far]).mean() < 2.0
+    assert np.abs(np.asarray(a).astype(int)[far] - np.asarray(b).astype(int)[far]).mean() < 2.0
 
 
 def test_cmyk_ink_and_rgb_round_trip():

@@ -12,20 +12,26 @@ the parts nobody asked to change. Instead:
 4. copy every other block's coefficients unchanged, so untouched blocks decode
    to bit-identical pixels.
 
-Grayscale and YCbCr JPEGs are edited this way. CMYK JPEGs (print files, plain CMYK
-or YCCK) cannot be: jpeglib 1.0.2 writes only the first three components'
-coefficients and keeps the black one from the source, so an edit to black would be
-lost. They are re-encoded instead, but stay CMYK, with their own quantisation tables,
-chroma subsampling and colour profile: the painting happens on an RGB view, only the
-pixels it changed are turned back into ink (with as much black as possible), and
-untouched areas come back close to, but not bit-identical with, the original. Every
-JPEG falls back to a re-encode where jpeglib is not installed (it has no Linux ARM64
-wheel, and its source package cannot be built: it ships without its C headers). The
-quality report says which happened.
+Grayscale, YCbCr and CMYK JPEGs (print files: plain CMYK, or YCCK as Photoshop
+writes them) are edited this way. For CMYK the painting happens on an RGB view; only
+the pixels it changed are turned back into ink (with as much black as possible), and
+the touched MCUs are rebuilt in the file's own four components, inverted as Adobe
+files store them.
+
+jpeglib 1.0.2 as published writes only the first three components' coefficients and
+keeps the fourth (black) from the source file, so an edit to black would be lost.
+Unleak's image builds jpeglib with a one-line fix (deploy/jpeglib-write-all-components.patch);
+``writes_all_components`` checks the installed one once, and with an unfixed jpeglib
+a CMYK file is re-encoded instead: still CMYK, with its own quantisation tables,
+subsampling and colour profile, untouched areas close to but not bit-identical with
+the original. Every JPEG falls back to a re-encode where jpeglib is not installed (it
+has no Linux ARM64 wheel, and its source package cannot be built: it ships without
+its C headers). The quality report says which happened.
 """
 
 from __future__ import annotations
 
+import functools
 import io
 import os
 import tempfile
@@ -68,12 +74,15 @@ def _rgb_to_ycc(rgb: np.ndarray) -> np.ndarray:
 
 
 def _adobe_transform(jpg) -> int | None:
-    """The APP14 Adobe marker's colour transform (0: none, 1: YCbCr, 2: YCCK), None without it."""
+    """The APP14 Adobe marker's colour transform (0: none, 1: YCbCr, 2: YCCK), None without it.
+    With more than one, the last counts, as it does for libjpeg (and so for every decoder that
+    uses it): the file is edited in the colour space it will be shown in."""
+    found = None
     for m in jpg.markers or []:
         c = bytes(m.content)
         if str(m.type) == "JPEG_APP14" and c[:5] == b"Adobe" and len(c) > 11:
-            return c[11]
-    return None
+            found = c[11]
+    return found
 
 
 def ink_to_rgb(ink: np.ndarray) -> np.ndarray:
@@ -90,6 +99,42 @@ def rgb_to_ink(rgb: np.ndarray) -> np.ndarray:
     scale = np.where(k < 255.0, 255.0 / np.maximum(255.0 - k, 1e-6), 0.0)
     cmy = (255.0 - rgb - k) * scale
     return np.clip(np.round(np.concatenate([cmy, k], axis=-1)), 0, 255).astype(np.uint8)
+
+
+def _cmyk_planes(transform: int | None):
+    """From ink tiles to the file's four component planes."""
+    def planes(ink: np.ndarray) -> list[np.ndarray]:
+        samples = ink.astype(np.float32)
+        if transform is not None:  # Adobe files store CMYK inverted
+            samples = 255.0 - samples
+        if transform == 2:  # YCCK: libjpeg decodes C = 255 - R (M, Y alike), so R = 255 - C, ...
+            return [*np.moveaxis(_rgb_to_ycc(255.0 - samples[..., :3]), -1, 0), samples[..., 3]]
+        return [samples[..., i] for i in range(4)]
+    return planes
+
+
+@functools.lru_cache(maxsize=1)
+def writes_all_components() -> bool:
+    """Whether the installed jpeglib keeps an edit to a fourth (black) component: the
+    published 1.0.2 does not. Checked once, on a 16 x 16 CMYK file."""
+    if not available():
+        return False
+    import jpeglib
+
+    try:
+        with tempfile.TemporaryDirectory(dir=_scratch_dir()) as tmp:
+            src, dst = os.path.join(tmp, "a.jpg"), os.path.join(tmp, "b.jpg")
+            Image.new("CMYK", (16, 16), (0, 0, 0, 0)).save(src, "JPEG", quality=90)
+            j = jpeglib.read_dct(src)
+            j.K[0, 0, 0, 0] = -100
+            j.write_dct(dst)
+            return int(jpeglib.read_dct(dst).K[0, 0, 0, 0]) == -100
+    except Exception:  # noqa: BLE001 - any failure means: do not rely on it
+        return False
+
+
+def cmyk_block_editable() -> bool:
+    return writes_all_components()
 
 
 def _ycc_planes(ncomp: int):
@@ -120,15 +165,31 @@ def edit(
         jpg = jpeglib.read_dct(src)
         ncomp = jpg.num_components
         transform = _adobe_transform(jpg)
-        if ncomp not in (1, 3) or transform == 2:
-            raise NotBlockEditable(f"JPEG with {ncomp} components" if ncomp != 3 else "YCCK JPEG")
+        if ncomp not in (1, 3, 4) or (ncomp == 3 and transform == 2):
+            raise NotBlockEditable(f"JPEG with {ncomp} components")
+        if ncomp == 4 and not writes_all_components():
+            raise NotBlockEditable("this jpeglib loses edits to the fourth (black) component")
 
         with Image.open(io.BytesIO(data)) as im:
             im.draft(None, im.size)
-            decoded = np.array(im.convert("L" if ncomp == 1 else "RGB"))
-        paint(decoded)
+            if ncomp == 4:
+                if im.mode != "CMYK":
+                    raise NotBlockEditable("four-component JPEG that is not CMYK")
+                ink = np.array(im)
+            else:
+                decoded = np.array(im.convert("L" if ncomp == 1 else "RGB"))
+        if ncomp == 4:
+            view = ink_to_rgb(ink)
+            before = view.copy()
+            paint(view)
+            touched = np.any(view != before, axis=-1)
+            ink[touched] = rgb_to_ink(view[touched])  # only what the painting changed
+            pixels, planes = ink, _cmyk_planes(transform)
+        else:
+            paint(decoded)
+            pixels, planes = decoded, _ycc_planes(ncomp)
 
-        changed = _requantise(jpg, decoded, rects, _ycc_planes(ncomp)) if rects else 0
+        changed = _requantise(jpg, pixels, rects, planes) if rects else 0
 
         if strip_metadata:
             from jpeglib._marker import Marker  # dataclass(type, length, content)
