@@ -83,7 +83,9 @@ shield = [
 # TrustMark base layer (PyTorch; weights fetched from Adobe's model host).
 trustmark = ["trustmark>=0.9"]
 # Names, addresses and organisations (GLiNER; its pinned model runs as ONNX).
-ner = ["gliner>=0.2.30,<0.3"]
+# GLiNER 0.2.30 needs transformers < 5.23, whose DeBERTa code uses torch.jit.script,
+# which PyTorch 2.16 removed: torch stays below 2.16 until GLiNER allows a newer transformers.
+ner = ["gliner>=0.2.30,<0.3", "torch>=2.2,<2.16"]
 dev = [
   "pytest>=8.0",
   "pytest-xdist>=3.6",

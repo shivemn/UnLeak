@@ -132,7 +132,9 @@ def test_twelve_megapixel_speed():
     assert core.read(m.data, RING).found
     read_s = time.perf_counter() - t
     print(f"12 MP: embed {embed_s:.2f} s, read {read_s:.2f} s")
-    assert embed_s < 2.0 and read_s < 1.0  # target is under 1 s each; CI machines vary
+    # The target is under 1 s each (the benchmark job measures it). This runs beside three
+    # other test processes on four cores, so it only guards against a large slowdown.
+    assert embed_s < 4.0 and read_s < 2.0
 
 
 # ---- formats ---------------------------------------------------------------------
