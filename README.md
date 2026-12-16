@@ -431,7 +431,8 @@ client -> Caddy (TLS, size limits, no access logs)
 | Model | Used for | Licence |
 | --- | --- | --- |
 | YuNet (OpenCV Zoo) | Faces | MIT |
-| open-image-models YOLOv9-t 640 | Number plates (stopgap) | MIT; YOLOv9 lineage GPL-3.0 |
+| open-image-models YOLOv9-t 640 | Number plates | MIT; YOLOv9 lineage GPL-3.0 |
+| Unleak plate detector v1 (YOLO11n, synthetic Indian plates; not yet published) | Indian number plates, beside the open model ([docs/plates.md](docs/plates.md)) | AGPL-3.0 |
 | PP-OCRv3 via RapidOCR | Text in images | Apache-2.0 |
 | sd-vae-ft-mse (Stability AI) | Shield: the SD 1.x/2.x encoder | MIT |
 | sdxl-vae-fp16-fix | Shield: the SDXL encoder (optional) | MIT |
@@ -547,8 +548,11 @@ repository.
   without the model the result says that names were not checked.
 - Video: text that fades in, or that appears during a fast pan when the extra
   readings are used up, is read only at the regular moments, about once a second.
-- Images: number plates use a stopgap open model (open-image-models, YOLOv9 tiny),
-  and screenshot avatars are found with circle detection.
+- Images: on synthetic Indian plates the open plate model and OCR together found
+  56% ([docs/plates.md](docs/plates.md)): three in four one-line plates, but only a
+  third of two-line plates and a sixth of plates under 6% of the picture's width. Unleak's own plate model,
+  trained on Indian styles, runs beside it once published. Review mode shows what
+  was found. Screenshot avatars are found with circle detection.
 - Signatures: the detector learned only from synthetic pages; its scores on real
   signatures are not measured yet. Signatures on dark or coloured paper, or in
   dimly lit photos, can be missed (a box is kept only where it looks like ink on

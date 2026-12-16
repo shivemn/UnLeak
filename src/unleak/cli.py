@@ -137,8 +137,10 @@ def redact(
 def models(shield: bool = typer.Option(False, "--shield", help="Also fetch Shield's encoders (about 670 MB)."),
            speech: bool = typer.Option(False, "--speech", help="Also fetch the speech model (UNLEAK_SPEECH_MODEL)."),
            signatures: bool = typer.Option(False, "--signatures", help="Also fetch the signature detector."),
-           names: bool = typer.Option(False, "--names", help="Also fetch the names-and-addresses model.")):
-    """Download and verify the models (faces and plates; Shield's encoders; speech; signatures; names)."""
+           names: bool = typer.Option(False, "--names", help="Also fetch the names-and-addresses model."),
+           plates: bool = typer.Option(False, "--plates", help="Also fetch Unleak's own (Indian) plate detector.")):
+    """Download and verify the models (faces and plates; Shield's encoders; speech; signatures; names;
+    Unleak's own plate detector)."""
     from unleak.formats.image.models import MODELS, ModelUnavailable, fetch_all
 
     for key, path in fetch_all().items():
@@ -178,6 +180,14 @@ def models(shield: bool = typer.Option(False, "--shield", help="Also fetch Shiel
         except ModelUnavailable as exc:
             _fail(str(exc))
         typer.echo(f"  {'signature':<8} {signature.SPEC.licence:<40} {path}")
+    if plates:
+        from unleak.formats.image import plate_model
+
+        try:
+            path = plate_model.fetch()
+        except ModelUnavailable as exc:
+            _fail(str(exc))
+        typer.echo(f"  {'plates-own':<8} {plate_model.SPEC.licence:<40} {path}")
 
 
 @app.command("shield")

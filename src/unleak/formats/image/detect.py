@@ -101,6 +101,26 @@ def _plates():
 
 
 def plates(img: np.ndarray) -> list[Found]:
+    """Plates the open model finds, and those Unleak's own model finds (``plate_model``,
+    trained on Indian plates; when installed). Boxes the two share become one."""
+    from unleak.formats.image import plate_model
+
+    found = _open_plates(img)
+    for own in plate_model.plates(img):
+        same = next((i for i, f in enumerate(found)
+                     if f.box.overlap_ratio(own.box) > 0.5 or own.box.overlap_ratio(f.box) > 0.5), None)
+        if same is None:
+            found.append(own)
+            continue
+        f = found[same]
+        box = Box(x0=min(f.box.x0, own.box.x0), y0=min(f.box.y0, own.box.y0),
+                  x1=max(f.box.x1, own.box.x1), y1=max(f.box.y1, own.box.y1))
+        found[same] = Found(EntityType.PLATE, box, max(f.confidence, own.confidence),
+                            f"{f.detector}+{own.detector}", "plate")
+    return found
+
+
+def _open_plates(img: np.ndarray) -> list[Found]:
     import cv2
 
     det = models.get("plates", _plates)
@@ -273,6 +293,39 @@ def text_pii(rows: list[Row], entities=None, partial_aadhaar: bool = False,
                 keep = 4 if m.entity in (EntityType.AADHAAR, EntityType.CARD) else 0
                 preview = ("•" * max(3, len(value) - keep)) + (value[-keep:] if keep else "")
                 out.append(Found(m.entity, box, round(m.confidence, 3), f"ocr+{m.detector}", preview, value))
+    if entities is None or EntityType.VEHICLE in entities:
+        out += _two_line_plates(rows, out)
+    return out
+
+
+def _two_line_plates(rows: list[Row], found: list[Found]) -> list[Found]:
+    """Two-wheelers (and some cars' rear plates) carry the registration on two lines,
+    "MH 12" over "AB 1234": OCR reads two rows, and neither alone is a vehicle number.
+    A short row read together with the one just below it, of about its height and
+    overlapping it across, is checked as one; the box covers both."""
+    out = []
+    short = [r for r in rows if len(r.text.replace(" ", "")) <= 8]
+    for a in short:
+        for b in short:
+            if b is a:
+                continue
+            ha, hb = a.box.height, b.box.height
+            gap = b.box.y0 - a.box.y1
+            across = min(a.box.x1, b.box.x1) - max(a.box.x0, b.box.x0)
+            if not (-0.2 * ha <= gap <= 0.9 * ha and 0.5 <= hb / max(ha, 1e-6) <= 2.0
+                    and across >= 0.4 * min(a.box.width, b.box.width)):
+                continue
+            joined = f"{a.text} {b.text}"
+            for text in {joined, joined.translate(_OCR_FIX)}:
+                for m in find_all(text, (EntityType.VEHICLE,)):
+                    if m.start >= len(a.text) or m.end <= len(a.text) + 1:
+                        continue  # within one row: already found there
+                    box = Box(x0=min(a.box.x0, b.box.x0), y0=a.box.y0, x1=max(a.box.x1, b.box.x1), y1=b.box.y1)
+                    if any(f.box.overlap_ratio(box) > 0.8 for f in found + out):
+                        continue
+                    value = text[m.start:m.end]
+                    out.append(Found(EntityType.VEHICLE, box, round(m.confidence, 3), f"ocr+{m.detector}",
+                                     "•" * max(3, len(value)), value))
     return out
 
 
