@@ -113,6 +113,7 @@ def seed_makers() -> dict[str, Callable[[], bytes]]:
         "pdf-scan": lambda: cs.ccitt_pdf().data,
         "docx": lambda: c.docx_with_split_runs().data,
         "docx-drawings": lambda: ce.docx_with_drawings().data,
+        "emf-bitmap": lambda: ce.emf_with_bitmap(ce.text_png("PAN ABCPE1234F", size=(300, 60)), 8),
         "xlsx": lambda: c.xlsx_sample().data,
         "pptx": lambda: c.pptx_sample().data,
         "text": lambda: c.text_sample().data,
@@ -209,6 +210,19 @@ def _mutate_xml(part: bytes, rng: random.Random) -> bytes:
     return mutate_bytes(part, rng)
 
 
+def _mutate_emf_header(data: bytes, rng: random.Random) -> bytes:
+    """Extreme values in the bitmap record's offsets and the bitmap header (width, height,
+    bit depth, compression, palette size)."""
+    b = bytearray(data)
+    rec = 88  # the STRETCHDIBITS record follows the EMF header
+    fields = [rec + 48, rec + 52, rec + 56, rec + 60, rec + 80 + 4, rec + 80 + 8, rec + 80 + 14, rec + 80 + 16,
+              rec + 80 + 32]
+    for at in rng.sample(fields, rng.choice((1, 2))):
+        if at + 4 <= len(b):
+            b[at:at + 4] = struct.pack("<I", rng.choice(_INTS))
+    return bytes(b)
+
+
 def mutate_zip(data: bytes, rng: random.Random) -> bytes:
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as zf:
@@ -282,7 +296,21 @@ def mutate_eml(data: bytes, rng: random.Random) -> bytes:
     return mutate_bytes(data, rng)
 
 
+def _emf_in_docx(emf: bytes) -> bytes:
+    import corpus
+
+    data = corpus.docx_with_split_runs().data
+    out = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(data)) as zf, zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as dst:
+        for info in zf.infolist():
+            dst.writestr(info, zf.read(info.filename))
+        dst.writestr("word/media/chart.emf", emf)
+    return out.getvalue()
+
+
 def mutator_for(name: str) -> Callable[[bytes, random.Random], bytes]:
+    if name == "emf-bitmap":  # the drawing is mutated, then packed into a Word file
+        return lambda d, r: _emf_in_docx(mutate_bytes(d, r) if r.random() < 0.5 else _mutate_emf_header(d, r))
     if name.startswith(("docx", "xlsx", "pptx")):
         return mutate_zip
     if name.startswith("pdf"):

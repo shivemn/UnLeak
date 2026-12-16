@@ -183,3 +183,27 @@ def test_a_very_long_animation_is_reported_not_read():
     frames = [Image.new("RGB", (8, 8), (i % 256, i // 256, 0)) for i in range(drawings.MAX_GIF_FRAMES + 1)]
     report = pipeline.audit(_docx_with("word/media/anim.gif", _animation(frames, [50] * len(frames))))
     assert any(f.type is FindingType.NOT_CHECKED and "cannot read" in f.detail for f in report.findings)
+
+
+@pytest.mark.parametrize("bpp", [24, 8, 32])
+def test_a_picture_inside_an_emf_drawing_is_read_and_redacted_in_place(bpp):
+    from unleak.formats.office import drawings
+    from unleak.formats.office.ooxml import Package
+
+    emf = ce.emf_with_bitmap(ce.text_png(f"PAN {ce.PAN}"), bpp)
+    result = pipeline.remove(_docx_with("word/media/chart.emf", emf))
+    assert result.verify.clean, [f.detail for f in result.verify.findings]
+    assert any(d.location.part == "word/media/chart.emf@0" and d.entity is EntityType.PAN for d in result.detections)
+    out = Package.read(result.output).parts["word/media/chart.emf"]
+    assert len(out) == len(emf)  # in place: same size, same depth
+    (dib,), other = drawings.emf_bitmaps(out)
+    assert other == 0 and not np.array_equal(dib.rgb(out), dib.rgb(emf))
+    # Only pixel bytes changed: every byte before the bitmap's rows is the same.
+    assert out[:dib.bits_at] == emf[:dib.bits_at]
+    assert not any(f.type is FindingType.NOT_CHECKED for f in pipeline.audit(result.output).findings)
+
+
+def test_a_compressed_picture_inside_an_emf_drawing_is_reported():
+    emf = ce.emf_with_bitmap(ce.text_png("hello"), 24, compression=4)  # says BI_JPEG
+    report = pipeline.audit(_docx_with("word/media/chart.emf", emf))
+    assert any(f.type is FindingType.NOT_CHECKED and "inside this drawing" in f.detail for f in report.findings)

@@ -563,8 +563,10 @@ repository.
 - Pictures in Office files: JPEG, PNG, WebP and TIFF are read like photos, GIFs too
   (an animated GIF frame by frame, repeated frames once, keeping its timing; one with
   more than 300 distinct frames is reported as not checked). EMF, WMF and SVG drawings have their
-  text read and redacted in place, and an SVG's embedded pictures are read; a
-  bitmap inside an EMF drawing is reported as not checked. On typed PDF
+  text read and redacted in place, and an SVG's embedded pictures are read. A
+  picture inside an EMF drawing (an uncompressed bitmap of 8, 24 or 32 bits per pixel,
+  which is what Windows programs write) is read like a photo and redacted pixel for
+  pixel in place; compressed ones and EMF+ pictures are reported as not checked. On typed PDF
   pages, pictures smaller than 1.5% of the page (logos, icons) are not read.
 - The sandbox is tested on x86-64 and ARM64 Linux in CI, but whether a given
   host lets the worker create namespaces depends on its kernel and AppArmor

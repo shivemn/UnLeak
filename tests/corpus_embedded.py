@@ -99,6 +99,40 @@ def emf(text: str, plus_text: str) -> bytes:
     return header + body
 
 
+def emf_with_bitmap(png: bytes, bpp: int = 24, compression: int = 0) -> bytes:
+    """An EMF whose only content is an EMR_STRETCHDIBITS record holding ``png``'s pixels as an
+    uncompressed bottom-up DIB of ``bpp`` bits (8: with a 256-entry grey palette)."""
+    import struct
+
+    import numpy as np
+
+    rgb = np.asarray(Image.open(io.BytesIO(png)).convert("RGB"))
+    h, w = rgb.shape[:2]
+    stride = (w * bpp + 31) // 32 * 4
+    rows = np.zeros((h, stride), np.uint8)
+    if bpp == 8:
+        rows[:, :w] = rgb.mean(axis=2).astype(np.uint8)
+        palette = b"".join(bytes((i, i, i, 0)) for i in range(256))
+    else:
+        n = bpp // 8
+        px = np.zeros((h, w, n), np.uint8)
+        px[:, :, :3] = rgb[:, :, ::-1]  # BGR
+        rows[:, :w * n] = px.reshape(h, w * n)
+        palette = b""
+    bits = rows[::-1].tobytes()  # bottom-up
+    bmi = struct.pack("<IiiHHIIiiII", 40, w, h, 1, bpp, compression, len(bits), 2835, 2835,
+                      256 if bpp == 8 else 0, 0) + palette
+    fixed = 80
+    record_size = fixed + len(bmi) + len(bits)
+    record = struct.pack("<II4i6i4I2I2i", 81, record_size, 0, 0, w, h, 0, 0, 0, 0, w, h,
+                         fixed, len(bmi), fixed + len(bmi), len(bits), 0, 0x00CC0020, w, h) + bmi + bits
+    eof = struct.pack("<IIIII", 14, 20, 0, 16, 20)
+    body = record + eof
+    header = struct.pack("<II4i4i4sIIIHHIIIiiii", 1, 88, 0, 0, w, h, 0, 0, w * 10, h * 10, b" EMF", 0x10000,
+                         88 + len(body), 2, 1, 0, 0, 0, 0, 1024, 768, 320, 240)
+    return header + body
+
+
 def wmf(text: str) -> bytes:
     """A minimal WMF with one EXTTEXTOUT record."""
     import struct

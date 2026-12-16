@@ -4,7 +4,9 @@
   EMR_EXTTEXTOUTW/A, EMF+ DrawString inside EMF comments, and WMF TEXTOUT/EXTTEXTOUT.
   Each text record is read, checked like any other text, and redacted in place: the
   characters are overwritten with X, so every record keeps its size and the file stays
-  valid. Pictures embedded in a drawing are not read (reported).
+  valid. Bitmaps inside an EMF drawing (uncompressed, 8, 24 or 32 bits per pixel) are read
+  like photos and redacted in place, pixel for pixel in their own depth, so the record
+  keeps its size; other bitmaps, and EMF+ pictures, are reported as not checked.
 * SVG: the text of text, tspan, textPath, title and desc elements, and pictures embedded
   as data URIs, which go through the image adapter.
 * GIF: a single-frame GIF goes through the image adapter and is written back as a GIF in
@@ -12,7 +14,7 @@
   written back as an animation with the same timing; up to 300 distinct frames.
 
 Locations: ``<part>#<n>`` is text unit n of a drawing; ``<part>@<n>`` is embedded
-picture n of an SVG; a GIF's edits use the part name itself, or ``<part>~<n>`` for frame n
+picture n of an SVG or bitmap n of an EMF drawing; a GIF's edits use the part name itself, or ``<part>~<n>`` for frame n
 of an animation.
 """
 
@@ -97,19 +99,108 @@ def emf_runs(data: bytes) -> list[Run]:
     return out
 
 
-_EMF_BITMAPS = {76, 77, 79, 80, 81, 114}  # BITBLT, STRETCHBLT, PLGBLT, SETDIBITSTODEVICE, STRETCHDIBITS, ALPHABLEND
+# Bitmap records and where, from the record's start, each keeps offBmiSrc, cbBmiSrc,
+# offBitsSrc, cbBitsSrc (MS-EMF 2.3.1): BITBLT, STRETCHBLT, PLGBLT, SETDIBITSTODEVICE,
+# STRETCHDIBITS, ALPHABLEND. The offsets inside are counted from the record's start too.
+_EMF_BITMAPS = {76: 84, 77: 84, 79: 96, 80: 48, 81: 48, 114: 84}
 
 
-def emf_has_bitmap(data: bytes) -> bool:
+@dataclass
+class Dib:
+    """A device-independent bitmap inside an EMF record, read where it lies."""
+    bits_at: int  # absolute offset of the pixel rows
+    width: int
+    height: int  # rows, always positive
+    bottom_up: bool
+    bpp: int  # 8, 24 or 32
+    palette: list[tuple[int, int, int]]  # RGB, for 8 bits per pixel
+
+    @property
+    def stride(self) -> int:
+        return (self.width * self.bpp + 31) // 32 * 4
+
+    def rgb(self, data: bytes):
+        import numpy as np
+
+        rows = np.frombuffer(data, np.uint8, self.stride * self.height, self.bits_at).reshape(self.height, self.stride)
+        if self.bpp == 8:
+            pal = np.array(self.palette or [(i, i, i) for i in range(256)], np.uint8)
+            img = pal[np.minimum(rows[:, :self.width], len(pal) - 1)]
+        else:
+            n = self.bpp // 8
+            img = rows[:, :self.width * n].reshape(self.height, self.width, n)[:, :, 2::-1]  # BGR(x) -> RGB
+        return np.ascontiguousarray(img[::-1] if self.bottom_up else img)
+
+    def write(self, out: bytearray, rgb, before) -> None:
+        """Changed pixels back into the bitmap, in its own depth: nothing else moves."""
+        import numpy as np
+
+        if self.bottom_up:
+            rgb, before = rgb[::-1], before[::-1]
+        changed = np.any(rgb != before, axis=2)
+        rows = np.frombuffer(out, np.uint8, self.stride * self.height, self.bits_at).reshape(
+            self.height, self.stride).copy()
+        if self.bpp == 8:
+            pal = np.array(self.palette or [(i, i, i) for i in range(256)], np.int32)
+            wanted = rgb[changed].astype(np.int32)
+            nearest = np.argmin(((wanted[:, None, :] - pal[None, :, :]) ** 2).sum(axis=2), axis=1)
+            view = rows[:, :self.width]
+            view[changed] = nearest.astype(np.uint8)
+        else:
+            n = self.bpp // 8
+            view = rows[:, :self.width * n].reshape(self.height, self.width, n)
+            view[changed, 0], view[changed, 1], view[changed, 2] = (rgb[changed][:, 2], rgb[changed][:, 1],
+                                                                     rgb[changed][:, 0])
+        out[self.bits_at:self.bits_at + rows.size] = rows.tobytes()
+
+
+def _dib(data: bytes, pos: int, size: int, at: int) -> Dib | None:
+    """The bitmap of the record at ``pos``, if it is one Unleak reads (uncompressed, 8, 24 or
+    32 bits per pixel); None otherwise."""
+    from unleak.core.guard import check_picture
+
+    off_bmi, cb_bmi, off_bits, cb_bits = struct.unpack_from("<IIII", data, pos + at)
+    if cb_bmi < 40 or off_bmi + cb_bmi > size or off_bits + cb_bits > size:
+        return None
+    h = pos + off_bmi
+    _, width, height, _planes, bpp, compression = struct.unpack_from("<IiiHHI", data, h)
+    if width <= 0 or height == 0 or bpp not in (8, 24, 32) or compression not in (0, 3):  # BI_RGB, BI_BITFIELDS
+        return None
+    if compression == 3 and bpp != 32:
+        return None
+    check_picture(width, abs(height), 3, 1, "picture inside a drawing")
+    palette = []
+    if bpp == 8:
+        header = struct.unpack_from("<I", data, h)[0]
+        used = struct.unpack_from("<I", data, h + 32)[0] or 256
+        table = h + header
+        if table + 4 * min(used, 256) > pos + off_bmi + cb_bmi:
+            return None
+        # RGBQUAD entries are blue, green, red, reserved.
+        palette = [(data[table + 4 * i + 2], data[table + 4 * i + 1], data[table + 4 * i])
+                   for i in range(min(used, 256))]
+    dib = Dib(pos + off_bits, width, abs(height), height > 0, bpp, palette)
+    return dib if dib.stride * dib.height <= cb_bits else None
+
+
+def emf_bitmaps(data: bytes) -> tuple[list[Dib], int]:
+    """(bitmaps Unleak reads, number of other bitmaps: compressed, other depths)."""
+    found, other = [], 0
     pos = 0
     while pos + 8 <= len(data):
         rtype, size = struct.unpack_from("<II", data, pos)
         if size < 8 or pos + size > len(data) or rtype == 14:
-            return False
-        if rtype in _EMF_BITMAPS:
-            return True
+            break
+        at = _EMF_BITMAPS.get(rtype)
+        if at is not None and size >= at + 16:
+            dib = _dib(data, pos, size, at)
+            if dib is None:
+                other += 1
+            else:
+                found.append(dib)
         pos += size
-    return False
+    return found, other
+
 
 
 def wmf_runs(data: bytes) -> list[Run]:
@@ -267,6 +358,22 @@ def _png_gif(png: bytes, original: bytes) -> bytes:
         return buf.getvalue()
 
 
+def _rgb_png(rgb) -> bytes:
+    from PIL import Image
+
+    buf = io.BytesIO()
+    Image.fromarray(rgb).save(buf, "PNG")
+    return buf.getvalue()
+
+
+def _png_rgb(png: bytes):
+    import numpy as np
+    from PIL import Image
+
+    with Image.open(io.BytesIO(png)) as im:
+        return np.asarray(im.convert("RGB"))
+
+
 # ---- the three steps ----------------------------------------------------------------------
 
 def _relabel(item, part: str):
@@ -285,7 +392,10 @@ def readable(name: str, data: bytes) -> bool:
 
 
 def work(data: bytes) -> int:
-    """Pictures this drawing reads with OCR: one, or an animation's distinct frames."""
+    """Pictures this drawing reads with OCR: one, an animation's distinct frames, or the
+    bitmaps inside an EMF drawing."""
+    if kind_of(data) == EMF:
+        return max(1, len(emf_bitmaps(data)[0]))
     if kind_of(data) == GIF:
         try:
             if _gif_frames(data) > 1:
@@ -308,6 +418,13 @@ def detect(name: str, data: bytes, options: JobOptions, image_adapter) -> tuple[
     if kind in (EMF, WMF):
         for i, run in enumerate(_runs(data, kind)):
             text(run.read(data), f"{name}#{i}")
+        if kind == EMF and image_adapter is not None:
+            from unleak.core.contracts import FileKind
+
+            for j, dib in enumerate(emf_bitmaps(data)[0]):
+                found = image_adapter(FileKind.PNG).detect(_rgb_png(dib.rgb(data)), options)
+                detections += [_relabel(d, f"{name}@{j}") for d in found.detections]
+                secrets += found.secrets
     elif kind == SVG:
         root = _svg(data)
         for i, el in enumerate(_svg_units(root)):
@@ -351,10 +468,23 @@ def apply(name: str, data: bytes, edits: list[Edit], strip_metadata: bool, image
     if kind in (EMF, WMF):
         out = bytearray(data)
         runs = _runs(data, kind)
+        by_bitmap: dict[int, list[Edit]] = {}
         for e in mine:
+            if "@" in e.location.part:
+                by_bitmap.setdefault(int(e.location.part.rsplit("@", 1)[1]), []).append(e)
+                continue
             i = int(e.location.part.rsplit("#", 1)[1]) if "#" in e.location.part else -1
             if 0 <= i < len(runs) and e.location.start is not None and e.location.end is not None:
                 _overwrite(out, runs[i], e.location.start, min(e.location.end, runs[i].n))
+        if by_bitmap and image_adapter is not None:
+            dibs = emf_bitmaps(data)[0]
+            for j, items in by_bitmap.items():
+                if j < len(dibs):
+                    before = dibs[j].rgb(data)
+                    sub = Plan(kind=FileKind.PNG, edits=tuple(_relabel(e, image_part) for e in items),
+                               strip_metadata=strip_metadata)
+                    after = _png_rgb(image_adapter(FileKind.PNG).apply(_rgb_png(before), sub))
+                    dibs[j].write(out, after, before)  # in place: same size, same depth
         return bytes(out)
     if kind == SVG:
         from lxml import etree
@@ -418,6 +548,13 @@ def findings(name: str, data: bytes, secrets: list[str], image_adapter) -> list[
     out: list[Finding] = []
     if kind in (EMF, WMF):
         texts = [(run.read(data), f"{name}#{i}") for i, run in enumerate(_runs(data, kind))]
+        if kind == EMF and image_adapter is not None:
+            from unleak.core.contracts import FileKind
+
+            for j, dib in enumerate(emf_bitmaps(data)[0]):
+                out += [_relabel(f, f"{name}@{j}")
+                        for f in image_adapter(FileKind.PNG).verify(_rgb_png(dib.rgb(data)), secrets).findings
+                        if f.type is FindingType.REMAINING_PII]
     elif kind == SVG:
         root = _svg(data)
         texts = [(el.text, f"{name}#{i}") for i, el in enumerate(_svg_units(root))]
@@ -452,7 +589,12 @@ def findings(name: str, data: bytes, secrets: list[str], image_adapter) -> list[
         if joined and wordmatch.still_there(value, joined, squashed, lambda s: re.sub(r"[\s\-]", "", s).lower()):
             out.append(Finding(type=FindingType.REMAINING_PII, severity=Severity.CRITICAL,
                                location=Location(part=name), detail="a redacted value is still in a drawing"))
-    if kind == EMF and emf_has_bitmap(data):
-        out.append(Finding(type=FindingType.NOT_CHECKED, severity=Severity.LOW, location=Location(part=name),
-                           detail="a picture inside this drawing is not checked"))
+    if kind == EMF:
+        read, other = emf_bitmaps(data)
+        if other or (read and image_adapter is None):
+            n = other + (len(read) if image_adapter is None else 0)
+            out.append(Finding(type=FindingType.NOT_CHECKED, severity=Severity.LOW, location=Location(part=name),
+                               detail=f"{n} picture(s) inside this drawing not checked (compressed, or not "
+                                      "8, 24 or 32 bits per pixel)" if image_adapter else
+                                      f"{n} picture(s) inside this drawing not checked: it needs unleak[image]"))
     return out
