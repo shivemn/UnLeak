@@ -314,6 +314,11 @@ class ImageAdapter:
         if a.size != b.size:
             return QualityReport(untouched_identical=False, notes=(*notes, "resolution changed"))
         if kind_in is FileKind.JPEG and kind_out is FileKind.JPEG:
+            if jpeg.is_cmyk(original):
+                notes.append("CMYK JPEG re-encoded as CMYK with its own quantisation tables, subsampling "
+                             "and colour profile: untouched areas are close to, not bit-identical with, "
+                             "the original (block-level editing of CMYK is not possible with jpeglib 1.0.2)")
+                return QualityReport(untouched_identical=False, notes=tuple(notes))
             if not jpeg.available():
                 notes.append("re-encoded at quality 95: block-level JPEG editing needs jpeglib, "
                              "which is not installed (it has no Linux ARM64 build)")
@@ -344,8 +349,8 @@ def _jpeg_block_budget(original: bytes, plan: Plan) -> int:
     """Upper bound on blocks a plan may change: all blocks of every MCU it touches."""
     with Image.open(io.BytesIO(original)) as im:
         w, h = im.size
-        layers = {1: 1}.get(len(im.getbands()), 3)
-    per_mcu = 6 if layers == 3 else 1
+        bands = len(im.getbands())
+    per_mcu = {1: 1, 4: 8}.get(bands, 6)  # blocks in one 4:2:0 MCU; CMYK up to 4 + 4
     mcus = set()
     for e in plan.edits:
         if e.location.box is None:

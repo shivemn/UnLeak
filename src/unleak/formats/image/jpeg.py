@@ -12,10 +12,16 @@ the parts nobody asked to change. Instead:
 4. copy every other block's coefficients unchanged, so untouched blocks decode
    to bit-identical pixels.
 
-Grayscale and YCbCr JPEGs are edited this way. CMYK/YCCK files fall back to a
-high-quality re-encode, and the quality report says so. So does every JPEG where
-jpeglib is not installed: it has no Linux ARM64 wheel, and its source package
-cannot be built (it ships without its C headers).
+Grayscale and YCbCr JPEGs are edited this way. CMYK JPEGs (print files, plain CMYK
+or YCCK) cannot be: jpeglib 1.0.2 writes only the first three components'
+coefficients and keeps the black one from the source, so an edit to black would be
+lost. They are re-encoded instead, but stay CMYK, with their own quantisation tables,
+chroma subsampling and colour profile: the painting happens on an RGB view, only the
+pixels it changed are turned back into ink (with as much black as possible), and
+untouched areas come back close to, but not bit-identical with, the original. Every
+JPEG falls back to a re-encode where jpeglib is not installed (it has no Linux ARM64
+wheel, and its source package cannot be built: it ships without its C headers). The
+quality report says which happened.
 """
 
 from __future__ import annotations
@@ -61,6 +67,37 @@ def _rgb_to_ycc(rgb: np.ndarray) -> np.ndarray:
     return np.stack([y, cb, cr], axis=-1)
 
 
+def _adobe_transform(jpg) -> int | None:
+    """The APP14 Adobe marker's colour transform (0: none, 1: YCbCr, 2: YCCK), None without it."""
+    for m in jpg.markers or []:
+        c = bytes(m.content)
+        if str(m.type) == "JPEG_APP14" and c[:5] == b"Adobe" and len(c) > 11:
+            return c[11]
+    return None
+
+
+def ink_to_rgb(ink: np.ndarray) -> np.ndarray:
+    """CMYK ink (0 none, 255 full) to RGB, the plain way: what detectors and painting see."""
+    ink = ink.astype(np.float32)
+    rgb = (255.0 - ink[..., :3]) * (255.0 - ink[..., 3:4]) / 255.0
+    return np.clip(np.round(rgb), 0, 255).astype(np.uint8)
+
+
+def rgb_to_ink(rgb: np.ndarray) -> np.ndarray:
+    """RGB to CMYK ink with as much black as possible (a black fill becomes pure K)."""
+    rgb = rgb.astype(np.float32)
+    k = 255.0 - rgb.max(axis=-1, keepdims=True)
+    scale = np.where(k < 255.0, 255.0 / np.maximum(255.0 - k, 1e-6), 0.0)
+    cmy = (255.0 - rgb - k) * scale
+    return np.clip(np.round(np.concatenate([cmy, k], axis=-1)), 0, 255).astype(np.uint8)
+
+
+def _ycc_planes(ncomp: int):
+    def planes(pixels: np.ndarray) -> list[np.ndarray]:
+        return [pixels.astype(np.float32)] if ncomp == 1 else list(np.moveaxis(_rgb_to_ycc(pixels), -1, 0))
+    return planes
+
+
 def edit(
     data: bytes,
     rects: Iterable[tuple[int, int, int, int]],
@@ -82,19 +119,16 @@ def edit(
             f.write(data)
         jpg = jpeglib.read_dct(src)
         ncomp = jpg.num_components
-        if ncomp not in (1, 3) or (jpg.markers and any(
-                str(m.type) == "JPEG_APP14" and bytes(m.content[:5]) == b"Adobe"
-                and len(m.content) > 11 and m.content[11] == 2 for m in jpg.markers)):
-            raise NotBlockEditable("CMYK/YCCK JPEG")
+        transform = _adobe_transform(jpg)
+        if ncomp not in (1, 3) or transform == 2:
+            raise NotBlockEditable(f"JPEG with {ncomp} components" if ncomp != 3 else "YCCK JPEG")
 
         with Image.open(io.BytesIO(data)) as im:
             im.draft(None, im.size)
             decoded = np.array(im.convert("L" if ncomp == 1 else "RGB"))
-        before = decoded.copy()
         paint(decoded)
 
-        changed = _requantise(jpg, decoded, rects, ncomp) if rects else 0
-        del before
+        changed = _requantise(jpg, decoded, rects, _ycc_planes(ncomp)) if rects else 0
 
         if strip_metadata:
             from jpeglib._marker import Marker  # dataclass(type, length, content)
@@ -111,9 +145,11 @@ def edit(
             return f.read(), changed
 
 
-def _requantise(jpg, pixels: np.ndarray, rects, ncomp: int) -> int:
-    """Recompute the blocks of every MCU touched by ``rects`` from ``pixels``."""
-    comps = [jpg.Y] if ncomp == 1 else [jpg.Y, jpg.Cb, jpg.Cr]
+def _requantise(jpg, pixels: np.ndarray, rects, to_planes) -> int:
+    """Recompute the blocks of every MCU touched by ``rects`` from ``pixels``, which
+    ``to_planes`` turns into the file's component planes."""
+    ncomp = jpg.num_components
+    comps = [jpg.Y, jpg.Cb, jpg.Cr, jpg.K][:ncomp] if ncomp > 1 else [jpg.Y]
     samp = np.asarray(jpg.samp_factor).reshape(-1, 2)[:ncomp]  # rows are (vertical, horizontal)
     vmax, hmax = int(samp[:, 0].max()), int(samp[:, 1].max())
     mcu_h, mcu_w = 8 * vmax, 8 * hmax
@@ -140,7 +176,7 @@ def _requantise(jpg, pixels: np.ndarray, rects, ncomp: int) -> int:
     iy = ys[:, None] * mcu_h + np.arange(mcu_h)[None, :]
     ix = xs[:, None] * mcu_w + np.arange(mcu_w)[None, :]
     tiles = padded[iy[:, :, None], ix[:, None, :]]
-    planes = [tiles.astype(np.float32)] if ncomp == 1 else list(np.moveaxis(_rgb_to_ycc(tiles), -1, 0))
+    planes = to_planes(tiles)
 
     changed = 0
     for c, plane in enumerate(planes):
@@ -164,16 +200,36 @@ def _requantise(jpg, pixels: np.ndarray, rects, ncomp: int) -> int:
     return changed
 
 
+def is_cmyk(data: bytes) -> bool:
+    with Image.open(io.BytesIO(data)) as im:
+        return im.mode == "CMYK"
+
+
 def reencode(data: bytes, paint: Callable[[np.ndarray], None], orientation: int = 1) -> bytes:
-    """Fallback for JPEGs that cannot be block-edited (CMYK): decode, paint, save at q95."""
+    """For JPEGs that cannot be block-edited. A CMYK file stays CMYK, re-encoded with its own
+    quantisation tables and subsampling, only the painted pixels turned back into ink. Any
+    other (without jpeglib) is decoded, painted and saved at quality 95."""
+    from PIL import JpegImagePlugin
+
     with Image.open(io.BytesIO(data)) as im:
         icc = im.info.get("icc_profile")
+        kwargs = {"icc_profile": icc} if icc else {}
+        if orientation != 1:
+            kwargs["exif"] = orientation_exif(orientation)
+        out = io.BytesIO()
+        if im.mode == "CMYK":
+            ink = np.array(im)
+            view = ink_to_rgb(ink)
+            before = view.copy()
+            paint(view)
+            touched = np.any(view != before, axis=-1)
+            ink[touched] = rgb_to_ink(view[touched])  # only what the painting changed
+            sampling = JpegImagePlugin.get_sampling(im)
+            Image.fromarray(ink, "CMYK").save(out, format="JPEG", qtables=im.quantization,
+                                              subsampling=sampling if sampling >= 0 else 0, **kwargs)
+            return out.getvalue()
         arr = np.array(im.convert("RGB"))
     paint(arr)
-    out = io.BytesIO()
-    kwargs = {"icc_profile": icc} if icc else {}
-    if orientation != 1:
-        kwargs["exif"] = orientation_exif(orientation)
     Image.fromarray(arr).save(out, format="JPEG", quality=95, subsampling=0, **kwargs)
     return out.getvalue()
 
@@ -191,7 +247,7 @@ def block_diff(a: bytes, b: bytes) -> tuple[int, int]:
             with open(p, "wb") as f:
                 f.write(d)
         ja, jb = jpeglib.read_dct(pa), jpeglib.read_dct(pb)
-        comps = ["Y"] + (["Cb", "Cr"] if ja.num_components == 3 else [])
+        comps = ["Y", "Cb", "Cr", "K"][:ja.num_components]
         diff = total = 0
         for name in comps:
             ca, cb = getattr(ja, name), getattr(jb, name)

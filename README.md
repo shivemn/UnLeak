@@ -551,7 +551,12 @@ repository.
   it from its GitHub source, so the ARM64 image edits JPEGs block by block; a
   plain `pip install` on ARM64 leaves it out and re-encodes JPEGs at quality 95,
   which the quality report says.
-- Images: CMYK JPEGs are re-encoded at quality 95 (noted in the quality report).
+- Images: CMYK JPEGs (print files) stay CMYK but cannot be edited block by block:
+  jpeglib 1.0.2 writes only three components' coefficients and keeps the black one
+  from the source. They are re-encoded with their own quantisation tables,
+  subsampling and colour profile, only the painted pixels turned back into ink, so
+  untouched areas are close to, not bit-identical with, the original (the quality
+  report says so).
   Multi-page TIFFs (fax and scanner output) are read page by page, up to 200 pages.
 
 - Scanned PDFs: OCR reads print down to about 7 pt at 200 dpi; handwriting,

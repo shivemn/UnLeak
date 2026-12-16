@@ -323,3 +323,32 @@ def test_a_fax_tiff_compressed_with_ccitt_is_read():
     fax.save(buf, "TIFF", compression="group4")
     result = pipeline.remove(buf.getvalue())
     assert any(d.entity is EntityType.AADHAAR for d in result.detections) and result.verify.clean
+
+
+# ---- CMYK ---------------------------------------------------------------------------
+
+def test_a_cmyk_jpeg_stays_cmyk_with_its_own_tables():
+    """Print files are not turned into RGB: re-encoded as CMYK with the file's own tables, a
+    black fill is pure black ink, and untouched areas stay close to the original."""
+    sample = ci.cmyk_jpeg()
+    result = pipeline.remove(sample.data)
+    assert result.verify.clean
+    assert any("CMYK JPEG re-encoded as CMYK" in n for n in result.quality.notes)
+    a, b = Image.open(io.BytesIO(sample.data)), Image.open(io.BytesIO(result.output))
+    assert b.mode == "CMYK" and a.size == b.size and a.quantization == b.quantization
+    edit = next(e for e in result.plan.edits if e.location.box is not None and e.entity is EntityType.PHONE)
+    x0, y0, x1, y1 = (int(v) for v in (edit.location.box.x0, edit.location.box.y0,
+                                        edit.location.box.x1, edit.location.box.y1))
+    before, after = np.asarray(a).astype(int), np.asarray(b).astype(int)
+    inside = after[y0 + 8:y1 - 8, x0 + 8:x1 - 8]
+    # Black ink and no colour (compression rings a little near the box's edges).
+    assert np.median(inside[..., 3]) > 245 and np.median(inside[..., :3]) < 10
+    far = (slice(700, 1000), slice(100, 600))  # nowhere near any redaction
+    assert np.abs(before[far] - after[far]).mean() < 2.0
+
+
+def test_cmyk_ink_and_rgb_round_trip():
+    rgb = np.random.default_rng(1).integers(0, 256, (50, 50, 3), dtype=np.uint8)
+    back = jpeg.ink_to_rgb(jpeg.rgb_to_ink(rgb))
+    assert np.abs(back.astype(int) - rgb).max() <= 1
+    assert (jpeg.rgb_to_ink(np.zeros((1, 1, 3), np.uint8)) == [[[0, 0, 0, 255]]]).all()

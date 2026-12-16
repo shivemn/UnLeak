@@ -212,3 +212,15 @@ def transparent_png() -> Sample:
     buf = io.BytesIO()
     Image.fromarray(arr, "RGBA").save(buf, "PNG")
     return Sample(buf.getvalue(), [PAN])
+
+
+
+def cmyk_jpeg() -> Sample:
+    """The photo scene as a print-ready CMYK JPEG, as Pillow writes it (Adobe, inverted),
+    with its own (non-default) quantisation tables and 4:2:0 chroma."""
+    from unleak.formats.image import jpeg
+
+    arr, _ = _scene()
+    buf = io.BytesIO()
+    Image.fromarray(jpeg.ink_to_rgb(jpeg.rgb_to_ink(arr))).convert("CMYK").save(buf, "JPEG", quality=83)
+    return Sample(buf.getvalue(), [PHONE])
