@@ -77,7 +77,7 @@ def work_units(data: bytes) -> int:
     pkg = ox.Package.read(data)
     readable, other = media_parts(pkg)
     drawn, _ = drawing_parts(pkg, other)
-    return len(readable) + len(drawn)
+    return len(readable) + sum(drawings.work(pkg.parts[name]) for name in drawn)
 
 
 def detect(pkg, options: JobOptions, detections: list[Detection], secrets: list[str],
@@ -150,6 +150,6 @@ def findings(pkg, secrets: list[str]) -> list[Finding]:
         out += drawings.findings(name, pkg.parts[name], secrets, adapter_cls)
     if other:
         out.append(Finding(type=FindingType.NOT_CHECKED, severity=Severity.LOW, location=Location(part="media"),
-                           detail=f"{len(other)} picture(s) in formats Unleak cannot read (such as animated GIFs): "
+                           detail=f"{len(other)} picture(s) in formats Unleak cannot read: "
                                   "not checked"))
     return out

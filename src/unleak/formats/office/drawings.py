@@ -8,15 +8,18 @@
 * SVG: the text of text, tspan, textPath, title and desc elements, and pictures embedded
   as data URIs, which go through the image adapter.
 * GIF: a single-frame GIF goes through the image adapter and is written back as a GIF in
-  its own palette; animated GIFs are reported, not read.
+  its own palette. An animated GIF is read frame by frame (repeated frames once) and
+  written back as an animation with the same timing; up to 300 distinct frames.
 
 Locations: ``<part>#<n>`` is text unit n of a drawing; ``<part>@<n>`` is embedded
-picture n of an SVG; a GIF's edits use the part name itself.
+picture n of an SVG; a GIF's edits use the part name itself, or ``<part>~<n>`` for frame n
+of an animation.
 """
 
 from __future__ import annotations
 
 import base64
+import hashlib
 import io
 import re
 import struct
@@ -198,6 +201,53 @@ def _gif_png(data: bytes) -> bytes:
         return buf.getvalue()
 
 
+MAX_GIF_FRAMES = 300  # distinct frames read with OCR; a longer animation is reported, not read
+
+
+@dataclass
+class _Animation:
+    frames: list  # each frame as shown (RGBA), earlier frames composited in
+    durations: list[int]
+    loop: int | None
+
+
+def _animation(data: bytes) -> _Animation:
+    from PIL import Image
+
+    with Image.open(io.BytesIO(data)) as im:
+        frames, durations = [], []
+        for i in range(getattr(im, "n_frames", 1)):
+            im.seek(i)
+            frames.append(im.convert("RGBA"))
+            durations.append(int(im.info.get("duration", 100)))
+        return _Animation(frames, durations, im.info.get("loop"))
+
+
+def _distinct(frames: list) -> dict[int, int]:
+    """Frame -> the first frame that looks the same: repeated frames are read once."""
+    first: dict[bytes, int] = {}
+    return {i: first.setdefault(hashlib.sha256(f.tobytes()).digest(), i) for i, f in enumerate(frames)}
+
+
+def _frame_png(frame) -> bytes:
+    buf = io.BytesIO()
+    frame.save(buf, "PNG")
+    return buf.getvalue()
+
+
+def _save_animation(anim: _Animation) -> bytes:
+    buf = io.BytesIO()
+    kwargs = {"loop": anim.loop} if anim.loop is not None else {}
+    anim.frames[0].save(buf, "GIF", save_all=True, append_images=anim.frames[1:], duration=anim.durations,
+                        disposal=2, optimize=False, **kwargs)
+    return buf.getvalue()
+
+
+def _frame_of(part: str) -> int | None:
+    tail = part.rsplit("~", 1)
+    return int(tail[1]) if len(tail) == 2 and tail[1].isdigit() else None
+
+
 def _png_gif(png: bytes, original: bytes) -> bytes:
     """Back to a GIF in the original's own palette (and transparency)."""
     from PIL import Image
@@ -227,10 +277,22 @@ def readable(name: str, data: bytes) -> bool:
     kind = kind_of(data)
     if kind == GIF:
         try:
-            return _gif_frames(data) == 1
+            return _gif_frames(data) <= MAX_GIF_FRAMES or len(set(_distinct(_animation(data).frames).values())) \
+                <= MAX_GIF_FRAMES
         except Exception:  # noqa: BLE001
             return False
     return kind is not None
+
+
+def work(data: bytes) -> int:
+    """Pictures this drawing reads with OCR: one, or an animation's distinct frames."""
+    if kind_of(data) == GIF:
+        try:
+            if _gif_frames(data) > 1:
+                return len(set(_distinct(_animation(data).frames).values()))
+        except Exception:  # noqa: BLE001
+            return 1
+    return 1
 
 
 def detect(name: str, data: bytes, options: JobOptions, image_adapter) -> tuple[list[Detection], list[str]]:
@@ -261,9 +323,20 @@ def detect(name: str, data: bytes, options: JobOptions, image_adapter) -> tuple[
     elif kind == GIF and image_adapter is not None:
         from unleak.core.contracts import FileKind
 
-        found = image_adapter(FileKind.PNG).detect(_gif_png(data), options)
-        detections += [_relabel(d, name) for d in found.detections]
-        secrets += found.secrets
+        if _gif_frames(data) == 1:
+            found = image_adapter(FileKind.PNG).detect(_gif_png(data), options)
+            detections += [_relabel(d, name) for d in found.detections]
+            secrets += found.secrets
+        else:  # an animation: every frame as shown, repeated frames read once
+            anim = _animation(data)
+            same = _distinct(anim.frames)
+            seen: dict[int, object] = {}
+            for i, frame in enumerate(anim.frames):
+                if same[i] not in seen:
+                    seen[same[i]] = image_adapter(FileKind.PNG).detect(_frame_png(frame), options)
+                found = seen[same[i]]
+                detections += [_relabel(d, f"{name}~{i}") for d in found.detections]
+                secrets += found.secrets
     return detections, secrets
 
 
@@ -271,7 +344,8 @@ def apply(name: str, data: bytes, edits: list[Edit], strip_metadata: bool, image
     from unleak.core.contracts import FileKind
 
     kind = kind_of(data)
-    mine = [e for e in edits if e.location.part == name or e.location.part.startswith((name + "#", name + "@"))]
+    mine = [e for e in edits
+            if e.location.part == name or e.location.part.startswith((name + "#", name + "@", name + "~"))]
     if not mine:
         return data
     if kind in (EMF, WMF):
@@ -314,6 +388,21 @@ def apply(name: str, data: bytes, edits: list[Edit], strip_metadata: bool, image
                 mime = {"jpeg": "jpeg", "png": "png", "webp": "webp"}.get(sniff(new).value, "png")
                 el.set(attr, f"data:image/{mime};base64," + base64.b64encode(new).decode())
         return etree.tostring(root, xml_declaration=data.lstrip().startswith(b"<?xml"), encoding="UTF-8")
+    if kind == GIF and image_adapter is not None and _gif_frames(data) > 1:
+        from PIL import Image
+
+        anim = _animation(data)
+        by_frame: dict[int, list[Edit]] = {}
+        for e in mine:
+            if (i := _frame_of(e.location.part)) is not None and i < len(anim.frames):
+                by_frame.setdefault(i, []).append(e)
+        for i, items in by_frame.items():
+            sub = Plan(kind=FileKind.PNG, edits=tuple(_relabel(e, image_part) for e in items),
+                       strip_metadata=strip_metadata)
+            edited = image_adapter(FileKind.PNG).apply(_frame_png(anim.frames[i]), sub)
+            with Image.open(io.BytesIO(edited)) as im:
+                anim.frames[i] = im.convert("RGBA")
+        return _save_animation(anim)
     if kind == GIF and image_adapter is not None:
         png = _gif_png(data)
         sub = Plan(kind=FileKind.PNG, edits=tuple(_relabel(e, image_part) for e in mine), strip_metadata=strip_metadata)
@@ -342,8 +431,17 @@ def findings(name: str, data: bytes, secrets: list[str], image_adapter) -> list[
     elif kind == GIF and image_adapter is not None:
         from unleak.core.contracts import FileKind
 
-        out += [_relabel(f, name) for f in image_adapter(FileKind.PNG).verify(_gif_png(data), secrets).findings
-                if f.type is FindingType.REMAINING_PII]
+        if _gif_frames(data) == 1:
+            out += [_relabel(f, name) for f in image_adapter(FileKind.PNG).verify(_gif_png(data), secrets).findings
+                    if f.type is FindingType.REMAINING_PII]
+        else:
+            anim = _animation(data)
+            same = _distinct(anim.frames)
+            for i, frame in enumerate(anim.frames):
+                if same[i] == i:  # a repeated frame was checked with its first showing
+                    out += [_relabel(f, f"{name}~{i}")
+                            for f in image_adapter(FileKind.PNG).verify(_frame_png(frame), secrets).findings
+                            if f.type is FindingType.REMAINING_PII]
     for value, part in texts:
         for d in detect_text(value, part):
             out.append(Finding(type=FindingType.REMAINING_PII, severity=Severity.MEDIUM, location=d.location,

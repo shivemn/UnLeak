@@ -561,7 +561,8 @@ repository.
   of the rest of that line; Unleak does not re-typeset lines. On scanned pages the
   boxes still fit the value.
 - Pictures in Office files: JPEG, PNG, WebP and TIFF are read like photos, GIFs too
-  (animated GIFs are reported as not checked). EMF, WMF and SVG drawings have their
+  (an animated GIF frame by frame, repeated frames once, keeping its timing; one with
+  more than 300 distinct frames is reported as not checked). EMF, WMF and SVG drawings have their
   text read and redacted in place, and an SVG's embedded pictures are read; a
   bitmap inside an EMF drawing is reported as not checked. On typed PDF
   pages, pictures smaller than 1.5% of the page (logos, icons) are not read.

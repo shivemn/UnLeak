@@ -130,14 +130,56 @@ def test_drawings_and_gifs_inside_a_word_file_are_redacted():
     docx.Document(io.BytesIO(result.output))  # still opens
 
 
-def test_an_animated_gif_is_reported_not_passed():
-    frames = [Image.new("RGB", (40, 40), c) for c in ("red", "green", "blue")]
-    buf = io.BytesIO()
-    frames[0].save(buf, "GIF", save_all=True, append_images=frames[1:])
+def _docx_with(name: str, data: bytes) -> bytes:
     out = io.BytesIO()
     with zipfile.ZipFile(io.BytesIO(ce.docx_with_card().data)) as src, zipfile.ZipFile(out, "w") as dst:
         for info in src.infolist():
             dst.writestr(info, src.read(info.filename))
-        dst.writestr("word/media/anim.gif", buf.getvalue())
-    report = pipeline.audit(out.getvalue())
-    assert any(f.type is FindingType.NOT_CHECKED and "animated" in f.detail for f in report.findings)
+        dst.writestr(name, data)
+    return out.getvalue()
+
+
+def _animation(frames: list, durations: list[int]) -> bytes:
+    buf = io.BytesIO()
+    frames[0].save(buf, "GIF", save_all=True, append_images=frames[1:], duration=durations, loop=0)
+    return buf.getvalue()
+
+
+def _frames(data: bytes) -> tuple[list, list[int]]:
+    with Image.open(io.BytesIO(data)) as im:
+        frames, durations = [], []
+        for i in range(im.n_frames):
+            im.seek(i)
+            frames.append(np.asarray(im.convert("RGB")))
+            durations.append(im.info["duration"])
+        return frames, durations
+
+
+def test_every_frame_of_an_animated_gif_is_read_and_redacted():
+    from unleak.formats.office.ooxml import Package
+
+    card = Image.open(io.BytesIO(ce.text_png(f"PAN {ce.PAN}"))).convert("RGB")
+    phone = Image.open(io.BytesIO(ce.text_png("Call +91 98765 43210"))).convert("RGB")
+    blank = Image.new("RGB", card.size, "white")
+    # The card shows twice (read once), the phone number only in the last frame.
+    gif = _animation([blank, card, blank, card, phone], [400, 300, 200, 300, 500])
+    result = pipeline.remove(_docx_with("word/media/anim.gif", gif))
+    assert result.verify.clean, [f.detail for f in result.verify.findings]
+    parts = {d.location.part for d in result.detections}
+    assert {"word/media/anim.gif~1", "word/media/anim.gif~3", "word/media/anim.gif~4"} <= parts
+    out = Package.read(result.output).parts["word/media/anim.gif"]
+    before, durations = _frames(gif)
+    after, kept = _frames(out)
+    assert len(after) == 5 and kept == durations  # same frames, same timing
+    for i in (1, 3, 4):  # redacted: the text's dark pixels are covered by a solid box
+        assert not np.array_equal(before[i], after[i])
+    assert np.array_equal(before[0], after[0]) and np.array_equal(before[2], after[2])
+    assert pipeline.audit(result.output).clean
+
+
+def test_a_very_long_animation_is_reported_not_read():
+    from unleak.formats.office import drawings
+
+    frames = [Image.new("RGB", (8, 8), (i % 256, i // 256, 0)) for i in range(drawings.MAX_GIF_FRAMES + 1)]
+    report = pipeline.audit(_docx_with("word/media/anim.gif", _animation(frames, [50] * len(frames))))
+    assert any(f.type is FindingType.NOT_CHECKED and "cannot read" in f.detail for f in report.findings)
