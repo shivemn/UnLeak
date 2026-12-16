@@ -70,6 +70,16 @@ def drawing_parts(pkg, other: list[str]) -> tuple[list[str], list[str]]:
     return read, rest
 
 
+def work_units(data: bytes) -> int:
+    """Pictures read with OCR, drawings included: what a job's time budget scales with."""
+    from unleak.formats.office import ooxml as ox
+
+    pkg = ox.Package.read(data)
+    readable, other = media_parts(pkg)
+    drawn, _ = drawing_parts(pkg, other)
+    return len(readable) + len(drawn)
+
+
 def detect(pkg, options: JobOptions, detections: list[Detection], secrets: list[str],
            extra: list[Edit], notes: list[str]) -> None:
     adapter_cls, part = _image_adapter()

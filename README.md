@@ -57,8 +57,18 @@ redaction deletes the image pixels under them, whatever the image's encoding
   the job.
 - **Fails closed.** Without OCR installed (`unleak[image]`), a scanned page cannot
   be checked, so redaction refuses to call the file clean.
-- About 2 s per scanned page on one core (detect, redact and read again). Typed
-  pages are never OCR'd.
+- About 6.5 s of CPU per scanned page for a whole job, measured on x86: 2.3 s to
+  detect, then 4.2 s in the apply stage, which detects again (the values found are
+  never stored, so they are found again in memory) and reads the redacted page
+  once more. Detectors run in parallel, so on four cores a 60-page scan took
+  under two minutes. Typed pages are never OCR'd.
+- **Long scans.** A job's detect and apply stages get the ordinary CPU limit
+  (`UNLEAK_SANDBOX_CPU_S`, 120 s) for up to five pages or pictures to read with
+  OCR, and 12 s more for each one after that (`UNLEAK_SANDBOX_CPU_PER_PAGE_S`).
+  The detect stage counts them first, which takes milliseconds and reads nothing,
+  and asks to be run again with that budget. One file may have up to 500
+  (`UNLEAK_OCR_MAX_PAGES`). `/v1/quick`, which runs inside the request, takes up
+  to five; longer scans go through `POST /v1/jobs`.
 
 
 ### Images
@@ -366,6 +376,7 @@ client -> Caddy (TLS, size limits, no access logs)
   | picture | 120 megapixels, 360 MB decoded (a 16-bit picture counts double) |
   | multi-page TIFF | 200 pages, 1,000 megapixels together |
   | PDF | 2,000 pages (`UNLEAK_PDF_MAX_PAGES`); 50 earlier revisions read, more are reported |
+  | OCR | 500 pages or pictures per file (`UNLEAK_OCR_MAX_PAGES`); the CPU limit grows with them |
   | Word, Excel, PowerPoint | 5,000 parts, 512 MB inflated (counted as it inflates, so a zip cannot understate it) |
   | XML | no entities, no network, depth 256 (libxml2's default) |
   | email | 30 levels of nesting, 1,000 parts |
@@ -380,7 +391,7 @@ client -> Caddy (TLS, size limits, no access logs)
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| POST | `/v1/quick` | Redact a small file in one request; held in memory only |
+| POST | `/v1/quick` | Redact a small file in one request (up to five pages or pictures to read with OCR); held in memory only |
 | POST | `/v1/jobs` | Start a job (`mode=auto` or `review`; `shield=true` to also protect an image) |
 | GET | `/v1/jobs/{id}` | State, and a signed download link once ready |
 | GET | `/v1/jobs/{id}/detections` | Masked previews for review |
@@ -536,8 +547,8 @@ repository.
 
 - Scanned PDFs: OCR reads print down to about 7 pt at 200 dpi; handwriting,
   faint photocopies and stamps can be missed (signatures: see above).
-  Review mode shows what was found first. A long scan can outrun a job stage's
-  CPU limit (120 s, roughly 50 pages); raise `UNLEAK_SANDBOX_CPU_S` for more.
+  Review mode shows what was found first. A scan of up to 500 pages fits a job
+  (see Long scans above); for more, raise `UNLEAK_OCR_MAX_PAGES`.
 - PDFs: redacting a file that already hides text (invisible, white on white, or
   placed off the page) or keeps a picture under a cover box fails the job: Verify
   finds it, but redaction removes only what it detected on the page. Run

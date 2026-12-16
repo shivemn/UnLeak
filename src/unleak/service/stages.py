@@ -7,6 +7,7 @@ network at all. It returns a small result, which the trusted parent turns into
 state changes and the next stage:
 
   {"next": "review" | "apply" | "shield"}   more work to do
+  {"next": "detect"}                        detect again, with a bigger budget (work.json)
   {"ready": True}                           output.bin is written
   {"fail": "reason"}                        no point retrying
 
@@ -26,6 +27,14 @@ from unleak.service.scratch import Scratch
 
 log = logging.getLogger("unleak.stages")
 RESULT = "result.json"
+WORK = "work.json"  # pages and pictures to read with OCR, counted once by the detect stage
+BASE_PAGES = 5  # read within a stage's ordinary CPU limit
+
+
+def cpu_budget(settings, units: int) -> int:
+    """CPU seconds for a detect or apply stage of a file with ``units`` pages or pictures to
+    read with OCR: the ordinary limit, and more for each one past the first few."""
+    return settings.sandbox_cpu_s + max(0, units - BASE_PAGES) * settings.sandbox_cpu_per_page_s
 
 
 def _loc_key(loc) -> tuple:
@@ -80,6 +89,18 @@ class Work:
 def detect(w: Work) -> dict:
     t0 = time.perf_counter()
     options = w.options
+    if not w.has(WORK):
+        # Counting is cheap; reading is not. A file with many pages to read is run again,
+        # with a CPU limit for that many (the worker reads work.json before starting a stage).
+        try:
+            units = pipeline.check_work(w.read("input.bin"))
+        except ValueError as exc:
+            return {"fail": str(exc)[:200]}
+        w.write_json(WORK, {"units": units})
+        if cpu_budget(w.settings, units) > w.settings.sandbox_cpu_s:
+            log.info("job %s has %d pages or pictures to read: detect again with %d s", w.job_id, units,
+                     cpu_budget(w.settings, units))
+            return {"next": "detect"}
     try:
         outcome = pipeline.detect(w.read("input.bin"), options)
     except ValueError as exc:  # unreadable, password-protected or too long: retrying will not help

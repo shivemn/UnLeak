@@ -122,6 +122,18 @@ class EmailAdapter:
                 detections.append(det)
         return DetectResult(detections, secrets)
 
+    def work_units(self, data: bytes) -> int:
+        from unleak import pipeline
+
+        units = 0
+        for _, part in _leaves(_parse(data)):
+            if _is_attachment(part):
+                try:
+                    units += pipeline.work_units(part.get_payload(decode=True) or b"")
+                except (UnsupportedFile, LookupError):
+                    pass  # not read, so no time spent on it (Apply removes it)
+        return units
+
     def apply(self, data: bytes, plan: Plan) -> bytes:
         from unleak import pipeline
 

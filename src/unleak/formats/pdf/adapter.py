@@ -102,6 +102,11 @@ class PdfAdapter:
             secrets.append(h.secret or "")
         return out
 
+    def work_units(self, data: bytes) -> int:
+        """Pages read with OCR: scanned pages, and typed pages with pictures on them."""
+        with _open(data) as doc:
+            return sum(1 for page in doc if scan.is_scanned(page) or scan.pictures(page))
+
     def apply(self, data: bytes, plan: Plan) -> bytes:
         boxes: dict[int, list] = defaultdict(list)
         drop_annots: dict[int, set[int]] = defaultdict(set)

@@ -87,6 +87,9 @@ class ImageAdapter:
     def __init__(self, kind: FileKind):
         self.kind = kind
 
+    def work_units(self, data: bytes) -> int:
+        return tiff_pages.count(data) if self.kind is FileKind.TIFF else 1
+
     # ---- multi-page TIFF: every page as an image of its own -------------------------------
 
     def _detect_pages(self, data: bytes, options: JobOptions) -> DetectResult:

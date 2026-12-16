@@ -113,6 +113,9 @@ def _rate_limited(request: Request) -> bool:
 
 
 
+QUICK_MAX_PAGES = 5  # pages or pictures read with OCR in one /v1/quick request
+
+
 def _refused(exc: ValueError) -> HTTPException:
     """A format Unleak does not take: 415. One it takes but could not read (damaged, too
     large, password-protected): 422."""
@@ -184,6 +187,14 @@ def create_app(settings: Settings | None = None, service: JobService | None = No
         data = await _read(file)
         if kind_is_media(data):
             raise HTTPException(422, "audio and video take a while: submit them with POST /v1/jobs")
+        try:
+            # Runs in the request, with no stage limits: only a few pages or pictures to read.
+            long_scan = pipeline.work_units(data) > QUICK_MAX_PAGES
+        except ValueError as exc:
+            raise _refused(exc) from exc
+        if long_scan:
+            raise HTTPException(422, f"files with more than {QUICK_MAX_PAGES} pages or pictures to read "
+                                     "take a while: submit them with POST /v1/jobs")
         t0 = time.perf_counter()
         try:
             if options.trace_to:

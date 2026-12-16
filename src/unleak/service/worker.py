@@ -119,9 +119,11 @@ def serve(isolate: bool = True) -> None:
             last_reap = time.monotonic()
 
 
-def limits(stage: str, settings, kind: str | None = None, names: bool = False) -> tuple[int, int, float, int]:
+def limits(stage: str, settings, kind: str | None = None, names: bool = False,
+           units: int = 1) -> tuple[int, int, float, int]:
     """(memory MB, CPU seconds, wall seconds, threads) for one stage of a job of ``kind``;
-    ``names``: the job looks for names, so the names model is loaded."""
+    ``names``: the job looks for names, so the names model is loaded; ``units``: pages and
+    pictures it reads with OCR (``stages.WORK``)."""
     from unleak.core.contracts import AUDIO_KINDS, VIDEO_KINDS
 
     if kind in VIDEO_KINDS | AUDIO_KINDS and stage != "shield":
@@ -131,7 +133,8 @@ def limits(stage: str, settings, kind: str | None = None, names: bool = False) -
         return (settings.shield_memory_mb, settings.shield_cpu_s, settings.shield_cpu_s * 1.5,
                 settings.shield_threads)
     else:
-        lim = (settings.sandbox_memory_mb, settings.sandbox_cpu_s, settings.sandbox_cpu_s * 1.5, 1)
+        cpu = stages.cpu_budget(settings, units) if stage in ("detect", "apply") else settings.sandbox_cpu_s
+        lim = (settings.sandbox_memory_mb, cpu, cpu * 1.5, 1)
     if names:
         lim = (max(lim[0], settings.names_memory_mb), *lim[1:])
     return lim
@@ -146,6 +149,18 @@ def _looks_for_names(service, job_id: str) -> bool:
         return False
 
 
+def _work_units(service, job_id: str) -> int:
+    """What the detect stage counted. Written inside the sandbox, so only trusted as a number
+    within the per-file limit."""
+    from unleak.core.guard import max_ocr_pages
+
+    try:
+        units = int(service.scratch.read_json(job_id, stages.WORK)["units"])
+    except Exception:  # noqa: BLE001 - not counted yet, or unreadable: the ordinary limits
+        return 1
+    return max(1, min(units, max_ocr_pages()))
+
+
 def process(service, queue: StreamQueue, d: Delivery, isolate: bool, settings) -> None:
     try:
         if isolate:
@@ -154,7 +169,8 @@ def process(service, queue: StreamQueue, d: Delivery, isolate: bool, settings) -
                 service.scratch.remove(d.task.job_id, stages.RESULT)
                 key = service.store.key(d.task.job_id) if service.scratch.keys else None
                 lim = limits(d.task.stage, settings, job.kind if job else None,
-                             names=_looks_for_names(service, d.task.job_id))
+                             names=_looks_for_names(service, d.task.job_id),
+                             units=_work_units(service, d.task.job_id))
                 if settings.sandbox == "nsjail":
                     from unleak.service import jail
 

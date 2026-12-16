@@ -66,10 +66,34 @@ class RemoveResult:
         return hashlib.sha256(self.output).hexdigest()
 
 
+def work_units(data: bytes) -> int:
+    """Pages and pictures the file needs read with OCR, at least 1: what a job's time
+    budget scales with. Cheap: the file's structure is read, nothing is recognised."""
+    kind = sniff(data)
+    adapter = get_adapter(kind)
+    count = getattr(adapter, "work_units", None)
+    if count is None:
+        return 1
+    with reading(kind):
+        return max(1, int(count(data)))
+
+
+def check_work(data: bytes) -> int:
+    """``work_units``, refusing a file that needs more OCR than one job may do."""
+    from unleak.core.guard import UnreadableFile, label, max_ocr_pages
+
+    units = work_units(data)
+    if units > max_ocr_pages():
+        raise UnreadableFile(f"this {label(sniff(data))} has {units} pages or pictures to read with OCR: "
+                             f"the limit is {max_ocr_pages()}")
+    return units
+
+
 def detect(data: bytes, options: JobOptions | None = None) -> DetectOutcome:
     options = options or JobOptions()
     kind = sniff(data)
     adapter = get_adapter(kind)
+    check_work(data)
     with reading(kind):
         if options.use_ner:
             from unleak.core.pii.engine import one_document

@@ -62,6 +62,9 @@ class PptxAdapter:
         media.apply(pkg, plan)
         return pkg.write()
 
+    def work_units(self, data: bytes) -> int:
+        return media.work_units(data)
+
     def verify(self, data: bytes, secrets: list[str]) -> VerifyReport:
         pkg = ox.Package.read(data)
         findings: list[Finding] = []

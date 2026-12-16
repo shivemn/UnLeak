@@ -62,6 +62,12 @@ def max_pdf_pages() -> int:
     return _env_int("UNLEAK_PDF_MAX_PAGES", 2000)
 
 
+def max_ocr_pages() -> int:
+    """Pages and pictures one file may need read with OCR (``pipeline.work_units``): about
+    4 s of CPU each, so the default is about half an hour of one core."""
+    return _env_int("UNLEAK_OCR_MAX_PAGES", 500)
+
+
 def check_picture(width: int, height: int, channels: int = 3, bytes_per_sample: int = 1,
                   what: str = "image") -> int:
     """Refuse a picture whose decoded size would be too large; returns its pixel count.

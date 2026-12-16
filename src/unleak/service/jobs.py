@@ -128,6 +128,8 @@ class JobService:
             self._start_apply(job_id)
         elif result.get("next") == "shield":
             self._dispatch(job_id, "shield")
+        elif result.get("next") == "detect" and task.stage == "detect":
+            self._dispatch(job_id, "detect")  # counted its pages; now read them, with a budget for them
         elif result.get("ready"):
             self.store.transition(job_id, State.READY, ttl_s=self.settings.ready_ttl_s)
             log.info("job %s ready", job_id)
