@@ -243,3 +243,39 @@ def test_cli_redacts_a_video(tmp_path, clip):
     res = CliRunner().invoke(app, ["redact", str(src), "--drop-audio"])
     assert res.exit_code == 0, res.output
     assert _probe((tmp_path / "clip.redacted.mp4").read_bytes()).audio is None
+
+
+# ---- a moment on screen -------------------------------------------------------------------
+
+@pytest.mark.parametrize("watch", [True, False])
+def test_a_card_shown_for_a_moment_is_caught(monkeypatch, watch):
+    """The card is up for 0.3 s, at none of the moments the regular reads look at: it is
+    read because the picture jumps when it appears. Without that, it is missed."""
+    from unleak.formats.image import detect as D  # noqa: N812
+    from unleak.formats.video import adapter
+
+    flash = cv.flash_clip()
+    if not watch:
+        monkeypatch.setattr(adapter._Jumps, "__call__", lambda self, img: False)
+    found = pipeline.detect(flash.data, JobOptions(entities=(EntityType.AADHAAR,)))
+    covered = {i for d in found.detections if d.entity is EntityType.AADHAAR
+               for i in range(d.location.start, d.location.end)}
+    if not watch:
+        assert not covered & set(flash.card_frames)
+        return
+    assert set(flash.card_frames) <= covered
+    out = pipeline.remove(flash.data, JobOptions(entities=(EntityType.AADHAAR,)))
+    assert out.verify.clean
+    frames = _frames(out.output)
+    for i in flash.card_frames:
+        assert compact(AADHAAR) not in compact(" ".join(r.text for r in D.ocr_rows(frames[i]))), i
+
+
+def test_reads_between_the_regular_ones_are_limited():
+    """A pan makes every frame jump a little: the extra reads stay near one a second."""
+    from unleak.formats.video.adapter import _Jumps
+
+    rng = np.random.default_rng(0)
+    jumps = _Jumps(fps=30)
+    hits = sum(jumps(rng.integers(0, 255, (360, 640, 3), dtype=np.uint8)) for _ in range(300))  # 10 s of noise
+    assert hits <= 10 + _Jumps.BURST

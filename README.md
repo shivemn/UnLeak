@@ -105,7 +105,10 @@ redaction deletes the image pixels under them, whatever the image's encoding
 
 - **Every frame, not a sample.** Faces are looked for in every frame, number
   plates in every second frame, and on-screen text and QR codes about once a
-  second (OCR is slow). Sightings are linked into tracks, gaps are filled by
+  second (OCR is slow), and also wherever part of the picture jumps from one frame
+  to the next (a cut, a caption or a card popping up), so text shown for a moment
+  between two readings is read too. Those extra readings are limited to about one a
+  second on average, so a fast pan cannot multiply the cost. Sightings are linked into tracks, gaps are filled by
   moving the box between sightings, and an object seen again in the same place
   within 3 s (a parked car hidden by someone walking past) is covered throughout.
   Text is covered from up to a second before it is first read until up to a
@@ -531,9 +534,9 @@ repository.
   review mode shows what was found. It needs `unleak[ner]`, which brings in
   PyTorch, and about 8 GB of address space per stage (about 1.5 to 2.5 GB in use);
   without the model the result says that names were not checked.
-- Video: text shown for less than about a second can be missed, and
-  is then covered only if Verify happens to see it. HDR and 10-bit video come
-  back as 8-bit SDR. Only the first video stream is kept.
+- Video: text that fades in, or that appears during a fast pan when the extra
+  readings are used up, is read only at the regular moments, about once a second.
+  HDR and 10-bit video come back as 8-bit SDR. Only the first video stream is kept.
 - Images: number plates use a stopgap open model (open-image-models, YOLOv9 tiny),
   and screenshot avatars are found with circle detection.
 - Signatures: the detector learned only from synthetic pages; its scores on real

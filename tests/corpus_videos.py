@@ -27,11 +27,11 @@ class Clip:
     card_frames: range  # frames that show the Aadhaar card
 
 
-def _frames(fps: int = FPS, seconds: int = SECONDS):
+def _frames(fps: int = FPS, seconds: int = SECONDS, card: range | None = None):
     """The photo scene (face, car with plate, sign with a phone number), filmed with a
-    slow pan; a SPECIMEN Aadhaar card is held up from 1.0 s to 2.5 s."""
+    slow pan; a SPECIMEN Aadhaar card is held up from 1.0 s to 2.5 s (or in ``card``)."""
     scene = Image.fromarray(photo_scene(1100, 756)[0])
-    card = range(fps, int(2.5 * fps))
+    card = range(fps, int(2.5 * fps)) if card is None else card
     faces = {}
     n = fps * seconds
     for i in range(n):
@@ -62,7 +62,7 @@ def _speech() -> np.ndarray:
 
 
 def _encode(container: str, codec: str, rotate: int = 0, audio: bool = True, gps: bool = True,
-            speech: bool = False) -> bytes:
+            speech: bool = False, card: range | None = None) -> bytes:
     """``rotate``: the rotation flag. As phones do, frames are stored turned the other
     way, so the clip still plays upright."""
     import av
@@ -80,7 +80,7 @@ def _encode(container: str, codec: str, rotate: int = 0, audio: bool = True, gps
             if rotate:
                 v.set_display_rotation(rotate)
             a = out.add_stream("libopus" if container == "webm" else "aac", rate=48000) if audio else None
-            for arr in _frames(fps, seconds):
+            for arr in _frames(fps, seconds, card):
                 stored = np.ascontiguousarray(np.rot90(arr, -k)) if k else arr
                 for p in v.encode(av.VideoFrame.from_ndarray(stored, format="rgb24")):
                     out.mux(p)
@@ -127,3 +127,12 @@ def frame_png(arr: np.ndarray) -> bytes:
     buf = io.BytesIO()
     Image.fromarray(arr).save(buf, "PNG")
     return buf.getvalue()
+
+
+FLASH = range(13, 16)  # 0.3 s: between Detect's reads (frames 10, 20) and Verify's (12, 17)
+
+
+def flash_clip() -> Clip:
+    """The card shown for only 0.3 s, at no moment the regular reads look at."""
+    data = _encode("mp4", "libx264", audio=False, gps=False, card=FLASH)
+    return Clip(data, [AADHAAR], {}, FLASH)

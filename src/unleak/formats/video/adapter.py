@@ -2,13 +2,16 @@
 every frame, redact them, and check the result by watching it again.
 
 * Faces are looked for in every frame, plates in every second frame, and text
-  and QR codes about once a second (OCR is slow). Detections are linked into
-  tracks and turned into short, time-ranged edits (see ``track``).
+  and QR codes about once a second (OCR is slow), and also wherever part of the
+  picture jumps (a cut, a caption popping up: see ``_Jumps``), so text shown for
+  a moment between those reads is not missed. Detections are linked into tracks
+  and turned into short, time-ranged edits (see ``track``).
 * Apply re-encodes the video with the edits painted in (solid fill; faces may be
   blurred), keeps every frame's timestamp, and copies the audio unchanged, or
   drops it. Metadata, subtitles and data streams are never carried over.
 * Verify decodes the output again and samples it at other moments than Detect
-  did, so a detector that missed something on one frame gets another chance.
+  did, and wherever the picture jumps, so a detector that missed something on one
+  frame gets another chance.
 """
 
 from __future__ import annotations
@@ -77,6 +80,42 @@ class _Files:
         self.dir.cleanup()
 
 
+class _Jumps:
+    """Frames where part of the picture jumps from one frame to the next: a cut, or a
+    caption or a card popping up. Text there is read even between the regular reads, so
+    something shown for less than a second is not missed. Reads beyond the regular ones
+    are limited to about one a second on average (a fast pan makes jumps everywhere)."""
+
+    THUMB = (64, 36)  # 16 x 9 cells of 4 x 4 pixels
+    # Mean change of a cell, out of 255, in at least two cells. Measured on a panning clip:
+    # edges sliding by move a cell by up to about 30, a card appearing by about 190; the
+    # strokes of a caption popping up move their cells by roughly 50 to 100.
+    JUMP, CELLS = 45.0, 2
+    PER_SECOND, BURST = 1.0, 3.0
+
+    def __init__(self, fps: float):
+        self.prev = None
+        self.per_frame = self.PER_SECOND / max(fps, 1.0)
+        self.credit = self.BURST
+
+    def __call__(self, img: np.ndarray) -> bool:
+        """Whether to read this frame too (call it for every frame, in order)."""
+        import cv2
+
+        grey = cv2.cvtColor(img, cv2.COLOR_RGB2GRAY) if img.ndim == 3 else img
+        thumb = cv2.resize(grey, self.THUMB, interpolation=cv2.INTER_AREA).astype(np.int16)
+        prev, self.prev = self.prev, thumb
+        self.credit = min(self.BURST, self.credit + self.per_frame)
+        if prev is None or self.credit < 1.0:
+            return False
+        h, w = self.THUMB[1] // 4, self.THUMB[0] // 4
+        cells = np.abs(thumb - prev).reshape(h, 4, w, 4).mean(axis=(1, 3))
+        if np.count_nonzero(cells > self.JUMP) < self.CELLS:
+            return False
+        self.credit -= 1.0
+        return True
+
+
 def _small(img: np.ndarray):
     from unleak.formats.image.detect import scaled
 
@@ -134,8 +173,10 @@ class VideoAdapter:
             fps = info.fps or 30.0
             ocr_every = max(1, round(fps * OCR_EVERY_S))
             sightings: dict[EntityType, list[T.Sighting]] = defaultdict(list)
+            jumped = _Jumps(fps)
             for i, img in io.frames(f.src):
-                found, _ = _read_frame(img, faces=True, plates=i % 2 == 0, text=i % ocr_every == 0,
+                jump = jumped(img)
+                found, _ = _read_frame(img, faces=True, plates=i % 2 == 0, text=i % ocr_every == 0 or jump,
                                        entities=options.entities)
                 for d in found:
                     if options.entities is None or d.entity in options.entities:
@@ -218,8 +259,9 @@ class VideoAdapter:
             offset = every // 2  # between the frames Detect read text on
             half = max(every, round(fps * 0.25))
             seen_text = []
+            jumped = _Jumps(fps)
             for i, img in io.frames(f.src):
-                if (i - offset) % every:
+                if jumped(img) is False and (i - offset) % every:
                     continue
                 found, rows = _read_frame(img, faces=True, plates=True, text=True, entities=None,
                                           face_score=0.75)
