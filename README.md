@@ -292,6 +292,7 @@ unleak verify someone-elses.pdf --fix    # repair a PDF's hidden leaks
 unleak redact holiday.jpg                # faces, plates, signs, GPS
 unleak redact aadhaar.jpg --mode id_copy --stamp "HDFC Bank KYC"
 unleak models                            # fetch the face and plate models once
+unleak models --plates --signatures      # Unleak's own plate and signature detectors
 unleak redact dashcam.mp4                # faces, plates, numbers on screen; GPS removed
 unleak redact call.mp4 --drop-audio      # and remove the sound
 unleak models --speech                   # the speech model, once (about 480 MB)
@@ -439,10 +440,11 @@ client -> Caddy (TLS, size limits, no access logs)
 | Parakeet TDT 0.6B v2, int8 (sherpa-onnx export) | Speech recognition | CC BY 4.0 |
 | Zipformer, GigaSpeech (optional) | Speech recognition, faster | Apache-2.0 |
 | Unleak signature detector v1 (YOLO11n, synthetic data) | Signatures | AGPL-3.0 |
+| Unleak plate detector v1 (YOLO11n, synthetic Indian plates) | Number plates, beside the open model | AGPL-3.0 |
 | GLiNER PII base v1.0 (Knowledgator), 8-bit ONNX | Names, addresses, organisations (`--names`) | Apache-2.0 |
 
 Downloaded once by `unleak models` (`--shield` for the encoders, `--speech`,
-`--names`), checked by SHA-256 (every file of the names model, at a fixed revision), and baked into the container image at build time, so nothing is
+`--names`, `--signatures`, `--plates`), checked by SHA-256 (every file of the names model, at a fixed revision), and baked into the container image at build time, so nothing is
 fetched while a job runs.
 
 ## Deploying

@@ -67,7 +67,33 @@ exported file through Unleak's own detector code on freshly drawn scenes, style 
 style, for Unleak's model, the open one, and both together, with false alarms on
 scenes without a plate. It saves `plate_model.zip`.
 
-Attach `unleak-plates-v1.onnx` to a GitHub release tagged `plates-v1`, and pin its
-SHA-256 in `unleak/formats/image/plate_model.py`. Until then only the open model and
-OCR run. `unleak models --plates` fetches the published model, and an operator can
+### Version 1 (`plates-v1`)
+
+Published as the release `plates-v1` (YOLO11n, 960 px, 10.9 MB) and pinned by its
+SHA-256. `unleak models --plates` fetches and verifies it, and the container image and CI
+have it. Where it has not been fetched, only the open model and OCR run. An operator can
 point `UNLEAK_PLATE_MODEL` at a model file of their own.
+
+On synthetic scenes drawn from a seed neither training nor Kaggle's test used, it finds
+**250 of 250 plates** (every style and layout, small and large), against about a third for
+the open model. It raises no false alarms on scenes without a plate.
+
+**Those scenes come from the same generator it learned from**, so they show it learned
+the generator. They do not show how it does on real roads. On real photos without a plate
+it also **fired where nothing is a plate**: a face, a rocket, sky and microscope pictures.
+Confidence there was 0.40 to 0.81, and some boxes covered most of the picture, which would
+black out the photo. Real plates in the tests score above 0.9. So the model's boxes count
+only when all three hold:
+
+- confidence 0.7 or more;
+- wider than tall, as every Indian plate is (about 4:1 on one line, 1.7:1 on two);
+- at most 35% of the picture (a one-line plate filling a close-up's width is about a third).
+
+With these gates it still finds 250 of 250 unseen synthetic plates, and leaves everyday
+photos alone (`tests/test_plates.py` checks both wherever the model has been fetched). One
+four-channel fluorescence microscope image still trips it.
+
+**For version 2:** add real photos without plates (people, streets, rooms, documents) to
+training as negatives, so the model learns what is not a plate and the gates can loosen.
+Then measure it on real Indian plate photos under a clear licence, never on anyone's
+private pictures.

@@ -30,7 +30,7 @@ jobs:
         with:
           path: ~/.cache/unleak/models
           key: fuzz-models-${{ runner.arch }}-${{ hashFiles('src/unleak/formats/audio/speech.py', 'src/unleak/formats/image/models.py', 'src/unleak/formats/image/signature.py') }}
-      - run: unleak models --speech --signatures
+      - run: unleak models --speech --signatures --plates
       - name: Fuzz
         env:
           CASES: ${{ inputs.cases || '150' }}

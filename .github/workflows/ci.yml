@@ -29,7 +29,7 @@ jobs:
             ~/.cache/unleak/models
             ~/.cache/unleak/fonts
           key: models-${{ runner.arch }}-${{ hashFiles('src/unleak/formats/audio/speech.py', 'src/unleak/formats/image/models.py', 'src/unleak/core/pii/names.py', 'src/unleak/training/signatures.py', 'src/unleak/formats/image/signature.py') }}
-      - run: unleak models --speech --names --signatures
+      - run: unleak models --speech --names --signatures --plates
       # jpeglib with the fix the Docker image builds (deploy/jpeglib-write-all-components.patch),
       # built once per architecture and cached: about four minutes to compile.
       - uses: actions/cache@v5
@@ -104,7 +104,7 @@ jobs:
             ~/.cache/unleak/models
             ~/.cache/unleak/fonts
           key: models-${{ runner.arch }}-${{ hashFiles('src/unleak/formats/audio/speech.py', 'src/unleak/formats/image/models.py', 'src/unleak/core/pii/names.py', 'src/unleak/training/signatures.py', 'src/unleak/formats/image/signature.py') }}
-      - run: unleak models --speech --names --signatures
+      - run: unleak models --speech --names --signatures --plates
       - name: Benchmark
         run: taskset -c 0,1 python scripts/bench.py --markdown >> "$GITHUB_STEP_SUMMARY"
 

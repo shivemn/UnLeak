@@ -57,7 +57,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 libnl-
  && rm -rf /var/lib/apt/lists/*
 COPY --from=nsjail /nsjail/nsjail /usr/local/bin/nsjail
 RUN --mount=type=bind,from=build,source=/wheels,target=/wheels \
-    extras=server; models=--signatures; [ "$SHIELD" = 1 ] && extras=$extras,shield && models="$models --shield"; \
+    extras=server; models="--signatures --plates"; [ "$SHIELD" = 1 ] && extras=$extras,shield && models="$models --shield"; \
     [ "$SPEECH" = 1 ] && models="$models --speech"; \
     [ "$NAMES" = 1 ] && extras=$extras,ner && models="$models --names"; \
     pip install --no-cache-dir --no-index --find-links=/wheels "unleak[$extras]" \

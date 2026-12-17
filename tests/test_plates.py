@@ -110,3 +110,38 @@ def test_vehicle_numbers_in_text_including_delhis(text):
 @pytest.mark.parametrize("text", ["ZZ 12 AB 1234", "Invoice 12 AB 1234"])
 def test_not_vehicle_numbers(text):
     assert not any(m.entity is EntityType.VEHICLE for m in find_all(text))
+
+
+# ---- Unleak's own model, where it has been fetched (CI does) --------------------------------
+
+own_model = pytest.mark.skipif(not plate_model.available(), reason="unleak models --plates not run")
+
+
+@own_model
+@pytest.mark.parametrize("name", ["astronaut", "chelsea", "coffee", "rocket", "cat", "hubble_deep_field"])
+def test_the_own_model_leaves_everyday_photos_alone(name):
+    # Trained on synthetic scenes only, it fired on faces, a rocket and a sky photo before its
+    # gates (confidence, shape, share of the picture): a box there would black out the photo.
+    import cv2
+
+    skdata = pytest.importorskip("skimage.data")
+    img = getattr(skdata, name)()
+    if img.ndim == 2:
+        img = np.stack([img] * 3, -1)
+    for scale in (0.5, 1.0, 2.0):
+        assert plate_model.plates(np.ascontiguousarray(cv2.resize(img[..., :3], None, fx=scale, fy=scale))) == []
+
+
+@own_model
+def test_the_own_model_finds_plates_it_has_not_seen(fonts):
+    rng = np.random.default_rng(20261217)  # not a seed used in training
+    found = wanted = 0
+    for _ in range(12):
+        img, labels = P.scene(rng, fonts, plates_wanted=1)
+        boxes = plate_model.plates(np.asarray(img))
+        for label in labels:
+            wanted += 1
+            x0, y0, x1, y1 = label.box
+            found += any(b.box.x0 <= x0 + 4 and b.box.y0 <= y0 + 4 and b.box.x1 >= x1 - 4 and b.box.y1 >= y1 - 4
+                         for b in boxes)
+    assert found >= wanted - 1, f"{found} of {wanted}"
