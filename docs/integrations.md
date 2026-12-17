@@ -510,3 +510,52 @@ every call to the app must carry AppAPI's signature. `tests/test_nextcloud_app.p
 the app against a real Unleak server, with a stand-in for Nextcloud's files, notifications
 and menu. `appinfo/info.xml` validates against Nextcloud's app-store schema. It has not
 been installed in a Nextcloud from here.
+
+## Slack and Microsoft Teams bots
+
+Both run inside your Unleak server and are off until their settings are given. Files go
+through a job, like an upload, and are gone once the copy is sent. Logs carry hashed IDs
+only.
+
+### Slack
+
+- **Direct message:** send the Unleak app a file and the redacted copy comes back in the
+  thread, with how much was removed.
+- **Any message's files:** *⋯ → Redact with Unleak* sends you redacted copies in a direct
+  message.
+- **Watching channels** (`UNLEAK_SLACK_WATCH=true`): when someone shares a file holding
+  personal data in a channel the app is in, only they are told, privately, with values
+  masked. Nothing in the channel changes.
+
+Create the app from `integrations/slack/manifest.yaml` (*api.slack.com/apps → Create New
+App → From a manifest*), after replacing `unleak.example.org` with your server. Install it,
+then set `UNLEAK_SLACK_BOT_TOKEN` (the `xoxb-` token) and `UNLEAK_SLACK_SIGNING_SECRET`.
+Every request is checked against the signing secret and refused if it is more than five
+minutes old. Repeated deliveries are handled once.
+
+### Microsoft Teams
+
+Send the Unleak bot a file in a personal chat (attached, or a picture pasted in). Teams
+lets a bot send a file only with the person's consent, so the bot offers the redacted copy
+on a consent card. On *Allow*, Teams gives a place in the person's OneDrive and the copy is
+saved there. On *Decline* it is deleted at once. While it waits, the copy stays encrypted
+in its job's scratch space and expires with the job. A copy can be accepted only in the
+chat it was offered in.
+
+1. Create an **Azure Bot** (multi-tenant, or single-tenant with `UNLEAK_TEAMS_TENANT`), set
+   its messaging endpoint to `https://<your server>/v1/integrations/teams/messages`, and
+   turn on the Microsoft Teams channel.
+2. Set `UNLEAK_TEAMS_APP_ID` and `UNLEAK_TEAMS_APP_PASSWORD` (the bot's app ID and a client
+   secret).
+3. In `integrations/teams/manifest.json`, put the bot's app ID in `id` and `botId`, and your
+   server's domain in `validDomains`. Zip it with `color.png` and `outline.png`, and upload
+   it in Teams (*Apps → Manage your apps → Upload an app*), or in the Teams admin center for
+   everyone.
+
+Every request from Teams must carry a token signed with the Bot Framework's published keys,
+for this bot's app ID, naming the service the reply goes to. Others are refused.
+
+`tests/test_slack.py` and `tests/test_teams.py` run each bot against stand-ins for Slack's
+Web API (with its upload flow) and for Microsoft's sign-in, Bot Connector and OneDrive upload
+slot, with requests signed as Slack and Microsoft sign them. Neither bot has been installed
+in a real workspace from here.

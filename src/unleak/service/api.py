@@ -36,7 +36,7 @@ from unleak import pipeline
 from unleak.core.contracts import FileKind, ImageMode, JobMode, JobOptions
 from unleak.core.sniff import UnsupportedFile, sniff
 from unleak.service.app_state import build_service
-from unleak.service.integrations import addins, digilocker, whatsapp
+from unleak.service.integrations import addins, digilocker, slack, teams, whatsapp
 from unleak.service.jobs import JobError, JobService, kind_is_image, kind_is_media
 from unleak.service.security import BadToken, RateLimiter, check_token, ip_key, sign_token
 from unleak.service.settings import Settings
@@ -118,7 +118,7 @@ def _no_store(resp: Response) -> Response:
 
 # Where other services post to Unleak. Integrations that people use from a browser
 # (DigiLocker) count against the limit like any upload.
-WEBHOOKS = ("/v1/integrations/whatsapp/",)
+WEBHOOKS = ("/v1/integrations/whatsapp/", "/v1/integrations/slack/", "/v1/integrations/teams/")
 
 
 def _rate_limited(request: Request) -> bool:
@@ -492,6 +492,12 @@ def create_app(settings: Settings | None = None, service: JobService | None = No
     if whatsapp.configured(settings):
         app.include_router(wa := whatsapp.router(settings, service))
         app.state.whatsapp = wa.whatsapp
+    if slack.configured(settings):
+        app.include_router(sl := slack.router(settings, service))
+        app.state.slack = sl.slack
+    if teams.configured(settings):
+        app.include_router(tm := teams.router(settings, service))
+        app.state.teams = tm.teams
     if digilocker.configured(settings):
         app.include_router(dl := digilocker.router(settings, service))
         app.state.digilocker = dl.digilocker

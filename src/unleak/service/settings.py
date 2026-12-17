@@ -74,6 +74,20 @@ class Settings:
     whatsapp_verify_token: str = field(default_factory=lambda: _env("WHATSAPP_VERIFY_TOKEN", ""))
     whatsapp_app_secret: str = field(default_factory=lambda: _env("WHATSAPP_APP_SECRET", ""))
     whatsapp_graph_version: str = field(default_factory=lambda: _env("WHATSAPP_GRAPH_VERSION", "v23.0"))
+    # Slack: a bot token (xoxb-...) and the app's signing secret; watch: check files shared in
+    # channels the app is in, and tell the person privately.
+    slack_bot_token: str = field(default_factory=lambda: _env("SLACK_BOT_TOKEN", ""))
+    slack_signing_secret: str = field(default_factory=lambda: _env("SLACK_SIGNING_SECRET", ""))
+    slack_watch: bool = field(default_factory=lambda: _env("SLACK_WATCH", "").lower() in ("1", "true", "yes"))
+    slack_api: str = field(default_factory=lambda: _env("SLACK_API", "https://slack.com/api"))
+    # Microsoft Teams: the bot's Microsoft app ID and secret (Azure Bot), and its tenant for a
+    # single-tenant bot. The two addresses change only for tests or sovereign clouds.
+    teams_app_id: str = field(default_factory=lambda: _env("TEAMS_APP_ID", ""))
+    teams_app_password: str = field(default_factory=lambda: _env("TEAMS_APP_PASSWORD", ""))
+    teams_tenant: str = field(default_factory=lambda: _env("TEAMS_TENANT", ""))
+    teams_openid: str = field(default_factory=lambda: _env(
+        "TEAMS_OPENID", "https://login.botframework.com/v1/.well-known/openidconfiguration"))
+    teams_login: str = field(default_factory=lambda: _env("TEAMS_LOGIN", "https://login.microsoftonline.com"))
     # DigiLocker, as a registered Requester partner (see docs/integrations.md).
     digilocker_client_id: str = field(default_factory=lambda: _env("DIGILOCKER_CLIENT_ID", ""))
     digilocker_client_secret: str = field(default_factory=lambda: _env("DIGILOCKER_CLIENT_SECRET", ""))

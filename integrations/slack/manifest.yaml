@@ -1,0 +1,43 @@
+# Slack app manifest: api.slack.com/apps → Create New App → From a manifest. Replace
+# unleak.example.org with your Unleak server, install the app, then give the server its
+# bot token (xoxb-...) and signing secret as UNLEAK_SLACK_BOT_TOKEN and UNLEAK_SLACK_SIGNING_SECRET.
+display_information:
+  name: Unleak
+  description: Redacted copies of files, with personal data removed
+  background_color: "#111113"
+features:
+  app_home:
+    home_tab_enabled: false
+    messages_tab_enabled: true
+    messages_tab_read_only_enabled: false
+  bot_user:
+    display_name: Unleak
+    always_online: true
+  shortcuts:
+    - name: Redact with Unleak
+      type: message
+      callback_id: unleak_redact
+      description: Get redacted copies of this message's files
+oauth_config:
+  scopes:
+    bot:
+      - chat:write          # replies, and private warnings in channels
+      - files:read          # fetch the files people send
+      - files:write         # send back the redacted copies
+      - im:history          # files sent to the app directly
+      - im:write            # open a direct message for the shortcut's copies
+      - channels:history    # only for watching channels (UNLEAK_SLACK_WATCH)
+      - groups:history      # the same, in private channels
+settings:
+  event_subscriptions:
+    request_url: https://unleak.example.org/v1/integrations/slack/events
+    bot_events:
+      - message.im
+      - message.channels
+      - message.groups
+  interactivity:
+    is_enabled: true
+    request_url: https://unleak.example.org/v1/integrations/slack/interactions
+  org_deploy_enabled: false
+  socket_mode_enabled: false
+  token_rotation_enabled: false

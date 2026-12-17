@@ -20,6 +20,7 @@ class Cleaned:
     output: bytes | None = None
     edits: int = 0
     error: str = ""
+    job_id: str = ""  # set when the job was kept (keep=True): deliver or destroy it later
 
     @property
     def ok(self) -> bool:
@@ -27,10 +28,13 @@ class Cleaned:
 
 
 def clean(service: JobService, data: bytes, options: JobOptions | None = None, timeout: float = 900.0,
-          poll: float = 1.0) -> Cleaned:
+          poll: float = 1.0, keep: bool = False) -> Cleaned:
     """Run one file through a job (in the worker's sandbox where there is one) and return the
-    redacted file; the job and its files are gone when this returns. Blocking: call it from a
-    worker thread, not the event loop."""
+    redacted file; the job and its files are gone when this returns. With keep=True a finished
+    job stays (encrypted, and destroyed by the reaper when its time is up) for a delivery that
+    waits on someone, such as Teams' consent to save a file: then call service.delivered or
+    service.destroy with Cleaned.job_id. Blocking: call it from a worker thread, not the event
+    loop."""
     try:
         job_id = service.submit(data, options or JobOptions())
     except JobError as exc:
@@ -45,6 +49,8 @@ def clean(service: JobService, data: bytes, options: JobOptions | None = None, t
         if job.state == State.READY.value:
             output = service.scratch.read(job_id, "output.bin")
             edits = int(service.scratch.read_json(job_id, "summary.json").get("edits", 0))
+            if keep:
+                return Cleaned(output=output, edits=edits, job_id=job_id)
             service.delivered(job_id)  # read once, then destroyed, as a download would be
             return Cleaned(output=output, edits=edits)
         if time.monotonic() > deadline:
