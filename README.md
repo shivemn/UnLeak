@@ -489,6 +489,11 @@ Unleak where files are already shared, each using your own Unleak server
 - **WhatsApp**: forward a document or photo to your Unleak number, get it back redacted.
 - **Share from a phone**: install the page as an app and Unleak appears in Android's share
   sheet; the shared file waits on the phone in the Redact box.
+- **Outlook add-in** (served by your server at `/addins/outlook/manifest.xml`): swap
+  attachments for redacted copies while writing, and a warning at Send if one still has
+  personal data.
+- **Gmail add-on** (`integrations/gmail/`): one-time links to redacted copies of an
+  email's attachments.
 
 ## Development
 

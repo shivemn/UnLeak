@@ -24,6 +24,7 @@ import threading
 import time
 from collections import Counter
 from pathlib import Path
+from urllib.parse import quote
 
 from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
@@ -35,6 +36,7 @@ from unleak import pipeline
 from unleak.core.contracts import FileKind, ImageMode, JobMode, JobOptions
 from unleak.core.sniff import UnsupportedFile, sniff
 from unleak.service.app_state import build_service
+from unleak.service.integrations import addins
 from unleak.service.jobs import JobError, JobService, kind_is_image, kind_is_media
 from unleak.service.security import BadToken, RateLimiter, check_token, ip_key, sign_token
 from unleak.service.settings import Settings
@@ -96,6 +98,18 @@ _PAGE_HEADERS = {
 }
 
 
+def _attachment(name: str | None, what: str, ext: str) -> str:
+    """Content-Disposition for a download: "<stem>-redacted.<ext>" when the caller says what the
+    file was called (add-ins and bots do), else "redacted.<ext>". The extension always follows
+    the content."""
+    stem = Path(name or "").stem.strip()[:120] if name else ""
+    if not stem:
+        return f'attachment; filename="{what}.{ext}"'
+    full = f"{stem}-{what}.{ext}"
+    plain = "".join(c if c.isascii() and (c.isalnum() or c in " ._-()") else "_" for c in full)
+    return f"attachment; filename=\"{plain}\"; filename*=UTF-8''{quote(full, safe='')}"
+
+
 def _no_store(resp: Response) -> Response:
     resp.headers["Cache-Control"] = "no-store"
     resp.headers["X-Content-Type-Options"] = "nosniff"
@@ -120,10 +134,12 @@ def _rate_limited(request: Request) -> bool:
 QUICK_MAX_PAGES = 5  # pages or pictures read with OCR in one /v1/quick request
 
 
-def _refused(exc: ValueError) -> HTTPException:
+def _refused(exc: ValueError, cors: bool = False) -> HTTPException:
     """A format Unleak does not take: 415. One it takes but could not read (damaged, too
     large, password-protected): 422."""
-    return HTTPException(415 if type(exc) is UnsupportedFile else 422, str(exc)[:300])
+    return HTTPException(415 if type(exc) is UnsupportedFile else 422, str(exc)[:300],
+                         headers={"Access-Control-Allow-Origin": "*"} if cors else None)
+
 
 def create_app(settings: Settings | None = None, service: JobService | None = None) -> FastAPI:
     settings = settings or Settings()
@@ -152,7 +168,9 @@ def create_app(settings: Settings | None = None, service: JobService | None = No
                 return JSONResponse({"detail": "file too large"}, status_code=413)
         metrics["requests"] += 1
         resp = _no_store(await call_next(request))
-        if not request.url.path.startswith("/v1/"):
+        if request.url.path.startswith("/addins/"):
+            resp.headers.update(addins.HEADERS)  # framed by Outlook, and loads Office.js
+        elif not request.url.path.startswith("/v1/"):
             resp.headers.update(_PAGE_HEADERS)
         return resp
 
@@ -296,7 +314,7 @@ def create_app(settings: Settings | None = None, service: JobService | None = No
         return Response(service.scratch.read(job.id, "report.json"), media_type="application/json")
 
     @app.get("/v1/jobs/{job_id}/download")
-    def download(job_id: str, token: str = Query(...)):
+    def download(job_id: str, token: str = Query(...), name: str | None = Query(None, max_length=200)):
         try:
             check_token(settings.token_key, token, job_id)
         except BadToken as exc:
@@ -306,11 +324,11 @@ def create_app(settings: Settings | None = None, service: JobService | None = No
             raise HTTPException(409, f"job is {job.state}")
         data = service.scratch.read(job.id, "output.bin")
         kind = sniff(data)
-        name = "shielded" if _job_options(job.id).shield_only else "redacted"
+        what = "shielded" if _job_options(job.id).shield_only else "redacted"
         service.delivered(job.id)  # one download, then the bytes are gone
         metrics["delivered"] += 1
         return Response(data, media_type=MEDIA[kind], headers={
-            "Content-Disposition": f'attachment; filename="{name}.{EXT[kind]}"'})
+            "Content-Disposition": _attachment(name, what, EXT[kind])})
 
     @app.delete("/v1/jobs/{job_id}", status_code=204)
     def delete(job_id: str):
@@ -319,12 +337,15 @@ def create_app(settings: Settings | None = None, service: JobService | None = No
         return Response(status_code=204)
 
     @app.post("/v1/verify")
-    async def verify(file: UploadFile = File(...)):
+    async def verify(response: Response, file: UploadFile = File(...)):
+        # Readable from any origin: Outlook's check at Send runs outside any page of this
+        # server. The answer holds masked previews only, never the file or what it says.
+        response.headers["Access-Control-Allow-Origin"] = "*"
         data = await _read(file)
         try:
             rep = pipeline.audit(data)
         except ValueError as exc:  # UnsupportedFile, a damaged file, or another refusal
-            raise _refused(exc) from exc
+            raise _refused(exc, cors=True) from exc
         return {"leaks": rep.leak_count, "clean": rep.clean, **rep.model_dump(mode="json")}
 
     # ---- Shield --------------------------------------------------------------
@@ -451,6 +472,8 @@ def create_app(settings: Settings | None = None, service: JobService | None = No
         if service.queue is not None:
             lines.append(f"unleak_queue_depth {service.queue.depth()}")
         return PlainTextResponse("\n".join(lines) + "\n")
+
+    app.include_router(addins.router(settings))
 
     from unleak.service.integrations import whatsapp
 

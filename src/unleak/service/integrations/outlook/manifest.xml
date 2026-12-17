@@ -1,0 +1,140 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Unleak for Outlook. Your Unleak server fills in its own address: install the add-in from
+     /addins/outlook/manifest.xml on the server, not from this template. -->
+<OfficeApp xmlns="http://schemas.microsoft.com/office/appforoffice/1.1"
+           xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+           xmlns:bt="http://schemas.microsoft.com/office/officeappbasictypes/1.0"
+           xmlns:mailappor="http://schemas.microsoft.com/office/mailappversionoverrides/1.0"
+           xsi:type="MailApp">
+  <Id>{ID}</Id>
+  <Version>1.0.0.0</Version>
+  <ProviderName>Unleak</ProviderName>
+  <DefaultLocale>en-US</DefaultLocale>
+  <DisplayName DefaultValue="Unleak"/>
+  <Description DefaultValue="Remove personal data from attachments before you send them, and get a warning when an attachment still has some."/>
+  <IconUrl DefaultValue="{BASE}/addins/outlook/icon-64.png"/>
+  <HighResolutionIconUrl DefaultValue="{BASE}/addins/outlook/icon-128.png"/>
+  <SupportUrl DefaultValue="{BASE}/"/>
+  <AppDomains>
+    <AppDomain>{BASE}</AppDomain>
+  </AppDomains>
+  <Hosts>
+    <Host Name="Mailbox"/>
+  </Hosts>
+  <Requirements>
+    <Sets>
+      <Set Name="Mailbox" MinVersion="1.8"/>
+    </Sets>
+  </Requirements>
+  <FormSettings>
+    <Form xsi:type="ItemRead">
+      <DesktopSettings>
+        <SourceLocation DefaultValue="{BASE}/addins/outlook/taskpane.html"/>
+        <RequestedHeight>250</RequestedHeight>
+      </DesktopSettings>
+    </Form>
+  </FormSettings>
+  <Permissions>ReadWriteItem</Permissions>
+  <Rule xsi:type="RuleCollection" Mode="Or">
+    <Rule xsi:type="ItemIs" ItemType="Message" FormType="Edit"/>
+    <Rule xsi:type="ItemIs" ItemType="Message" FormType="Read"/>
+  </Rule>
+  <DisableEntityHighlighting>false</DisableEntityHighlighting>
+
+  <VersionOverrides xmlns="http://schemas.microsoft.com/office/mailappversionoverrides" xsi:type="VersionOverridesV1_0">
+    <VersionOverrides xmlns="http://schemas.microsoft.com/office/mailappversionoverrides/1.1" xsi:type="VersionOverridesV1_1">
+      <Requirements>
+        <bt:Sets DefaultMinVersion="1.12">
+          <bt:Set Name="Mailbox"/>
+        </bt:Sets>
+      </Requirements>
+      <Hosts>
+        <Host xsi:type="MailHost">
+          <!-- The check at Send: a web page on Outlook on the web and Mac, plain JavaScript on Windows. -->
+          <Runtimes>
+            <Runtime resid="Runtime.Url">
+              <Override type="javascript" resid="JSRuntime.Url"/>
+            </Runtime>
+          </Runtimes>
+          <DesktopFormFactor>
+            <FunctionFile resid="Runtime.Url"/>
+
+            <ExtensionPoint xsi:type="MessageComposeCommandSurface">
+              <OfficeTab id="TabDefault">
+                <Group id="unleakComposeGroup">
+                  <Label resid="Group.Label"/>
+                  <Control xsi:type="Button" id="unleakComposeButton">
+                    <Label resid="Compose.Label"/>
+                    <Supertip>
+                      <Title resid="Compose.Label"/>
+                      <Description resid="Compose.Tip"/>
+                    </Supertip>
+                    <Icon>
+                      <bt:Image size="16" resid="Icon.16"/>
+                      <bt:Image size="32" resid="Icon.32"/>
+                      <bt:Image size="80" resid="Icon.80"/>
+                    </Icon>
+                    <Action xsi:type="ShowTaskpane">
+                      <SourceLocation resid="Taskpane.Url"/>
+                    </Action>
+                  </Control>
+                </Group>
+              </OfficeTab>
+            </ExtensionPoint>
+
+            <ExtensionPoint xsi:type="MessageReadCommandSurface">
+              <OfficeTab id="TabDefault">
+                <Group id="unleakReadGroup">
+                  <Label resid="Group.Label"/>
+                  <Control xsi:type="Button" id="unleakReadButton">
+                    <Label resid="Read.Label"/>
+                    <Supertip>
+                      <Title resid="Read.Label"/>
+                      <Description resid="Read.Tip"/>
+                    </Supertip>
+                    <Icon>
+                      <bt:Image size="16" resid="Icon.16"/>
+                      <bt:Image size="32" resid="Icon.32"/>
+                      <bt:Image size="80" resid="Icon.80"/>
+                    </Icon>
+                    <Action xsi:type="ShowTaskpane">
+                      <SourceLocation resid="Taskpane.Url"/>
+                    </Action>
+                  </Control>
+                </Group>
+              </OfficeTab>
+            </ExtensionPoint>
+
+            <ExtensionPoint xsi:type="LaunchEvent">
+              <LaunchEvents>
+                <LaunchEvent Type="OnMessageSend" FunctionName="onMessageSend" SendMode="PromptUser"/>
+              </LaunchEvents>
+              <SourceLocation resid="Runtime.Url"/>
+            </ExtensionPoint>
+          </DesktopFormFactor>
+        </Host>
+      </Hosts>
+      <Resources>
+        <bt:Images>
+          <bt:Image id="Icon.16" DefaultValue="{BASE}/addins/outlook/icon-16.png"/>
+          <bt:Image id="Icon.32" DefaultValue="{BASE}/addins/outlook/icon-32.png"/>
+          <bt:Image id="Icon.80" DefaultValue="{BASE}/addins/outlook/icon-80.png"/>
+        </bt:Images>
+        <bt:Urls>
+          <bt:Url id="Taskpane.Url" DefaultValue="{BASE}/addins/outlook/taskpane.html"/>
+          <bt:Url id="Runtime.Url" DefaultValue="{BASE}/addins/outlook/commands.html"/>
+          <bt:Url id="JSRuntime.Url" DefaultValue="{BASE}/addins/outlook/launchevent.js"/>
+        </bt:Urls>
+        <bt:ShortStrings>
+          <bt:String id="Group.Label" DefaultValue="Unleak"/>
+          <bt:String id="Compose.Label" DefaultValue="Redact attachments"/>
+          <bt:String id="Read.Label" DefaultValue="Redacted copies"/>
+        </bt:ShortStrings>
+        <bt:LongStrings>
+          <bt:String id="Compose.Tip" DefaultValue="Replace this message's attachments with copies that have personal data removed."/>
+          <bt:String id="Read.Tip" DefaultValue="Download copies of this message's attachments with personal data removed."/>
+        </bt:LongStrings>
+      </Resources>
+    </VersionOverrides>
+  </VersionOverrides>
+</OfficeApp>

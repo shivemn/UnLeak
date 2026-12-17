@@ -66,6 +66,9 @@ class Settings:
     video_cpu_s: int = field(default_factory=lambda: int(_env("VIDEO_CPU_S", "3600")))
     video_threads: int = field(default_factory=lambda: int(_env("VIDEO_THREADS", "2")))
     # Integrations (docs/integrations.md): each is off until its settings are given.
+    # The address people reach this server at, e.g. https://unleak.example.org. Add-ins and
+    # links handed to other services use it; without it, it is read from each request's Host.
+    public_url: str = field(default_factory=lambda: _env("PUBLIC_URL", ""))
     whatsapp_token: str = field(default_factory=lambda: _env("WHATSAPP_TOKEN", ""))
     whatsapp_phone_id: str = field(default_factory=lambda: _env("WHATSAPP_PHONE_ID", ""))
     whatsapp_verify_token: str = field(default_factory=lambda: _env("WHATSAPP_VERIFY_TOKEN", ""))

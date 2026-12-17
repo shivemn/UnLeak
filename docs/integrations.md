@@ -88,3 +88,75 @@ the Redact box. Pressing Redact is still yours to do.
 
 `tests/test_web.py` checks the manifest and icons, the server's fallback, and, in a real
 browser, that a shared file lands in the Redact box without being sent to the server.
+
+## Outlook: redact attachments before sending, and a check at Send
+
+The Outlook add-in is served by your Unleak server, so there is nothing to build or host
+separately. It works in Outlook on the web, new Outlook for Windows, classic Outlook for
+Windows and Outlook for Mac (Microsoft 365 or Outlook 2021 and later).
+
+- **While writing a message:** *Unleak → Redact attachments* sends each attached file to
+  your server and swaps it for the redacted copy, under the same name. The copy is added
+  before the original is removed, so a failure never loses an attachment. A file in which
+  nothing was found, or that Unleak does not read, is left as it is, and the pane says so.
+  Pictures placed inside the message text, attached emails and cloud links are not changed.
+- **At Send (Smart Alerts):** each attached file is checked with `/v1/verify`. If one
+  still shows personal data, Outlook asks whether to send it anyway or go back, with a
+  button that opens Unleak's pane. If your Unleak server cannot be reached, the message is
+  sent: email keeps working when Unleak is down.
+- **While reading a message:** *Unleak → Redacted copies* gives a one-time download link
+  for a redacted copy of each attachment, named `<original>-redacted.<ext>`.
+
+**Install for yourself:** in Outlook, *Get Add-ins → My add-ins → Add a custom add-in →
+Add from URL*, and enter `https://<your Unleak server>/addins/outlook/manifest.xml`.
+**For an organisation:** in the Microsoft 365 admin center, *Settings → Integrated apps →
+Upload custom apps*, with the same URL. Deploy it this way to be sure of the check at
+Send: classic Outlook for Windows runs Send checks only for add-ins an administrator
+deployed. Installed by one person, the pane always works.
+
+Set `UNLEAK_PUBLIC_URL` to the address people use (for example
+`https://unleak.example.org`). Without it, the manifest uses the address it was
+downloaded from. The add-in's pages, under `/addins/`, may be framed by Outlook's domains
+and load Office.js from Microsoft; the rest of the site keeps its strict policy.
+`/v1/verify` answers any origin, because Outlook for Windows runs the check at Send
+outside any page. It returns masked previews only.
+
+`tests/test_outlook_addin.py` runs the real task pane in Chromium against a stand-in for
+Office.js: it swaps a PDF's attachment for a redacted copy, leaves a clean file and an
+unreadable one alone, and downloads a copy while reading a message. The check at Send runs
+in Node with only `fetch` and timers, as Outlook for Windows runs it. The tests cover a
+message held for personal data, a clean message, and a message sent while the server is down.
+
+## Gmail: redacted copies of an email's attachments
+
+A Google Workspace add-on (`integrations/gmail/`) in Gmail's side panel, on the web and in
+the Gmail apps. Open an email, press *Redact attachments*, and each attachment gets a
+one-time link to its redacted copy. Files the server is still working on (long videos)
+show *Still working…* with a *Check again* button.
+
+Gmail add-ons cannot change the attachments of a draft, so this covers email you have
+received or sent. For the moment of sending in Gmail, use the browser extension with
+*Every website* turned on: it redacts files picked or dropped into a page, Gmail's
+compose window included.
+
+The add-in asks Google only for the open email (`gmail.addons.current.message.readonly`)
+and for outbound requests. It never reads the rest of the mailbox or writes to Drive. It
+runs on Google's servers, so **your Unleak server must be reachable from the internet** over
+HTTPS.
+
+Set up, with [clasp](https://github.com/google/clasp) or the Apps Script editor:
+
+1. Create an Apps Script project and copy in `Code.gs` and `appsscript.json` (in the
+   editor: *Project settings → Show "appsscript.json"*).
+2. In `appsscript.json`, replace `https://unleak.example.org/` with your server's address
+   in `urlFetchWhitelist` and `logoUrl`.
+3. *Project settings → Script properties*: add `UNLEAK_SERVER` with the same address.
+4. *Deploy → Test deployments → Install* to use it yourself. For your organisation,
+   publish it privately to your Workspace from the Google Cloud console (*Google Workspace
+   Marketplace SDK*). An add-on published only inside your own Workspace needs no review
+   by Google.
+
+`tests/test_gmail_addon.py` runs `Code.gs` in Node against a real Unleak server, with
+stand-ins for Gmail and the card builder. It covers a PDF redacted and downloaded once, a
+clean file, an unreadable one, inline pictures left out, the *Check again* path, and an
+unreachable server.
