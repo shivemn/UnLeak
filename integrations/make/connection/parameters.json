@@ -1,0 +1,16 @@
+[
+  {
+    "name": "server",
+    "type": "url",
+    "label": "Unleak server",
+    "help": "The address of your Unleak server, without a trailing slash, for example https://unleak.example.org",
+    "required": true
+  },
+  {
+    "name": "token",
+    "type": "password",
+    "label": "Access token",
+    "help": "Only if your Unleak server sits behind a gateway that asks for one: sent as Authorization: Bearer <token>.",
+    "required": false
+  }
+]

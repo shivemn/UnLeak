@@ -1,0 +1,20 @@
+{
+  "url": "/v1/verify",
+  "method": "POST",
+  "type": "multipart/form-data",
+  "body": {
+    "file": {
+      "value": "{{parameters.data}}",
+      "options": {
+        "filename": "{{parameters.fileName}}"
+      }
+    }
+  },
+  "response": {
+    "output": {
+      "fileName": "{{parameters.fileName}}",
+      "hiddenLeaks": "{{body.leaks}}",
+      "findings": "{{body.findings}}"
+    }
+  }
+}

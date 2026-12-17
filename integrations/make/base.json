@@ -1,0 +1,16 @@
+{
+  "baseUrl": "{{connection.server}}",
+  "headers": {
+    "authorization": "{{if(connection.token; 'Bearer ' + connection.token; '')}}"
+  },
+  "response": {
+    "error": {
+      "message": "{{if(statusCode = 415; 'Unleak does not read this kind of file'; ifempty(body.detail; 'The Unleak server answered ' + statusCode))}}"
+    }
+  },
+  "log": {
+    "sanitize": [
+      "request.headers.authorization"
+    ]
+  }
+}

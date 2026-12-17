@@ -62,8 +62,9 @@ jobs:
       # (that ran the 16 GB runners short of memory and made times swing widely).
       - run: pytest -q -n auto --dist loadfile --durations=12
 
-  # The web page in a real browser: upload, review, download, check, Trace; and the browser
-  # extension, loaded into Chromium, redacting a picked and a dropped file.
+  # The web page in a real browser: upload, review, download, check, Trace; the browser
+  # extension, loaded into Chromium; the Outlook, Gmail and DigiLocker integrations; and the
+  # n8n node and Zapier app, built here and run against the server.
   web:
     runs-on: ubuntu-latest
     steps:
@@ -74,7 +75,16 @@ jobs:
           cache: pip
       - run: pip install -e ".[server,dev]" playwright
       - run: python -m playwright install --with-deps chromium
-      - run: pytest -q tests/test_web.py tests/test_browser_extension.py tests/test_outlook_addin.py tests/test_gmail_addon.py tests/test_digilocker.py
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+      - run: npm ci && npm run build
+        working-directory: integrations/n8n
+      - run: npm ci
+        working-directory: integrations/zapier
+      - run: >-
+          pytest -q tests/test_web.py tests/test_browser_extension.py tests/test_outlook_addin.py
+          tests/test_gmail_addon.py tests/test_digilocker.py tests/test_n8n_node.py tests/test_zapier_app.py
 
   # Speed and memory per file type on two cores, roughly a 2-OCPU Oracle A1: see the run's summary.
   # Its own job, so it runs beside the tests and image builds instead of after them.

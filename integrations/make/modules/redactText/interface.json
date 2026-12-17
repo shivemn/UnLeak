@@ -1,0 +1,4 @@
+[
+  {"name": "text", "type": "text", "label": "Redacted text"},
+  {"name": "removed", "type": "uinteger", "label": "Items removed"}
+]

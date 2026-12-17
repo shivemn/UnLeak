@@ -1,0 +1,17 @@
+{
+  "url": "{{parameters.server}}/healthz",
+  "method": "GET",
+  "headers": {
+    "authorization": "{{if(parameters.token; 'Bearer ' + parameters.token; '')}}"
+  },
+  "response": {
+    "error": {
+      "message": "Could not reach the Unleak server ({{statusCode}})"
+    }
+  },
+  "log": {
+    "sanitize": [
+      "request.headers.authorization"
+    ]
+  }
+}

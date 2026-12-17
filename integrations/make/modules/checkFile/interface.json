@@ -1,0 +1,15 @@
+[
+  {"name": "fileName", "type": "filename", "label": "File name"},
+  {"name": "hiddenLeaks", "type": "uinteger", "label": "Hidden leaks"},
+  {
+    "name": "findings",
+    "type": "array",
+    "label": "Findings",
+    "spec": [
+      {"name": "type", "type": "text", "label": "Type"},
+      {"name": "severity", "type": "text", "label": "Severity"},
+      {"name": "detail", "type": "text", "label": "Detail"},
+      {"name": "preview", "type": "text", "label": "Preview (masked)"}
+    ]
+  }
+]

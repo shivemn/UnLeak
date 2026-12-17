@@ -1,0 +1,6 @@
+[
+  {"name": "fileName", "type": "filename", "label": "File name", "semantic": "file:name"},
+  {"name": "data", "type": "buffer", "label": "Data", "semantic": "file:data"},
+  {"name": "removed", "type": "uinteger", "label": "Items removed"},
+  {"name": "stillFound", "type": "uinteger", "label": "Leaks still found"}
+]

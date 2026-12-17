@@ -1,0 +1,42 @@
+{
+  "name": "n8n-nodes-unleak",
+  "version": "0.1.0",
+  "description": "Unleak for n8n: remove personal data from files and text, and check what a file gives away, with your own Unleak server.",
+  "keywords": [
+    "n8n-community-node-package",
+    "unleak",
+    "redaction",
+    "privacy",
+    "pii"
+  ],
+  "license": "AGPL-3.0-only",
+  "homepage": "https://github.com/shivemn/UnLeak/blob/main/docs/integrations.md",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/shivemn/UnLeak.git"
+  },
+  "main": "index.js",
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc && cp nodes/Unleak/unleak.svg dist/nodes/Unleak/"
+  },
+  "n8n": {
+    "n8nNodesApiVersion": 1,
+    "credentials": [
+      "dist/credentials/UnleakApi.credentials.js"
+    ],
+    "nodes": [
+      "dist/nodes/Unleak/Unleak.node.js"
+    ]
+  },
+  "devDependencies": {
+    "n8n-workflow": "*",
+    "typescript": "~5.9.0",
+    "@types/node": "^22.0.0"
+  },
+  "peerDependencies": {
+    "n8n-workflow": "*"
+  }
+}

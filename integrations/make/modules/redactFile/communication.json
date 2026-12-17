@@ -1,0 +1,28 @@
+{
+  "url": "/v1/quick",
+  "method": "POST",
+  "type": "multipart/form-data",
+  "body": {
+    "file": {
+      "value": "{{parameters.data}}",
+      "options": {
+        "filename": "{{parameters.fileName}}"
+      }
+    },
+    "partial_aadhaar": "{{if(parameters.keepLastFourAadhaar; 'true'; 'false')}}"
+  },
+  "response": {
+    "type": "binary",
+    "output": {
+      "fileName": "{{parameters.fileName}}",
+      "data": "{{body}}",
+      "removed": "{{parseNumber(headers['x-unleak-edits'])}}",
+      "stillFound": "{{parseNumber(headers['x-unleak-leaks'])}}"
+    },
+    "error": {
+      "422": {
+        "message": "{{if(contains(body.detail; 'POST /v1/jobs'); 'This file (a video, a recording or a long scan) takes longer than a single request: send it to POST /v1/jobs with the HTTP module, as docs/integrations.md shows.'; body.detail)}}"
+      }
+    }
+  }
+}

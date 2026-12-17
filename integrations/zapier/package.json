@@ -1,0 +1,15 @@
+{
+  "name": "unleak-zapier",
+  "version": "0.1.0",
+  "description": "Unleak for Zapier: remove personal data from files and text, and check what a file gives away, with your own Unleak server.",
+  "license": "AGPL-3.0-only",
+  "private": true,
+  "main": "index.js",
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "zapier-platform-core": "19.4.0",
+    "form-data": "^4.0.0"
+  }
+}

@@ -1,0 +1,4 @@
+[
+  {"name": "text", "type": "text", "label": "Text", "required": true, "multiline": true},
+  {"name": "keepLastFourAadhaar", "type": "boolean", "label": "Keep the last four Aadhaar digits", "default": false}
+]

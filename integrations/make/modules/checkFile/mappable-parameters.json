@@ -1,0 +1,4 @@
+[
+  {"name": "fileName", "type": "filename", "label": "File name", "semantic": "file:name", "required": true},
+  {"name": "data", "type": "buffer", "label": "Data", "semantic": "file:data", "required": true}
+]

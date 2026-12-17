@@ -500,6 +500,8 @@ Unleak where files are already shared, each using your own Unleak server
   bot): what to do when an intimate image or video is out, and which copy to report.
 - **AI assistants (MCP)**: `unleak mcp` lets Claude, Cursor and other assistants redact and
   check files in folders you allow; they see only masked values.
+- **n8n, Zapier and Make** (`integrations/n8n`, `zapier`, `make`): redact a file, check a
+  file, or redact text as a step in a workflow.
 
 ## Development
 

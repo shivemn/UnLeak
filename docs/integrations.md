@@ -279,3 +279,62 @@ Works with MCP Python SDK 1.9 and later, including 2.x. `tests/test_mcp.py` cove
 tool, values never appearing in answers, refusals outside the allowed folders (paths,
 `..` and links), refusals to overwrite, the server mode against a real Unleak server, and
 `unleak mcp` started over stdio as an assistant starts it.
+
+## Automation: n8n, Zapier and Make
+
+Each connects to your own Unleak server and offers the same three actions: **Redact a
+file**, **Check a file** (what it gives away, with values masked) and **Redact text**. If
+your server sits behind a gateway that asks for a token, each connection takes one and
+sends it as `Authorization: Bearer <token>`.
+
+### n8n
+
+A community node package, `integrations/n8n` (`n8n-nodes-unleak`). Build it with
+`npm ci && npm run build`, then install it in n8n: *Settings → Community Nodes → Install*
+once it is published to npm, or for a self-hosted n8n, `npm install` the folder into
+`~/.n8n/custom`. Create an *Unleak API* credential with your server's address.
+
+- *Redact File* reads a binary field (`data` by default) and puts the redacted copy in the
+  output field, as `NAME.redacted.EXT`, beside the original. Video, audio, long scans and
+  *Find Names and Addresses* go through a job, polled until ready, with no time limit.
+- *Check File* returns `clean`, `hiddenLeaks`, `visiblePersonalData` and the masked
+  findings, and passes the file through.
+- The node can also be used as a tool by n8n's AI agents.
+
+`tests/test_n8n_node.py` runs the compiled node against a real Unleak server, through a
+stand-in for n8n's execution context. It covers each operation, the job path, the bearer
+token, and refusals with and without *Continue On Fail*.
+
+### Zapier
+
+A Zapier Platform app, `integrations/zapier`. To use it in your Zapier account:
+`npm install -g zapier-platform-cli`, `zapier login`, `zapier register "Unleak"` and
+`zapier push` from that folder. It is then a private app you can invite your team to.
+
+- *Redact File* takes a file (Zapier passes files as links), and returns the redacted
+  file, the number of items removed, and what remains.
+- **Zapier gives an action about 30 seconds.** Documents and photos fit easily. A long
+  video or recording may not: the action then fails with a plain message and cancels the
+  job on your server. Use n8n, Make or the API for those.
+
+`tests/test_zapier_app.py` runs the app through `zapier-platform-core`, the code Zapier
+itself runs, against a real Unleak server. Stand-ins replace Zapier's file storage and the
+call that hands out an upload slot. It also checks the app against Zapier's schema, as
+`zapier validate` does.
+
+### Make
+
+A custom app, `integrations/make`, in the parts Make's app editor asks for (*Make → Custom
+apps → Create a new app*): `base.json` goes in *Base*, `connection/` in the connection's
+*Communication* and *Parameters*, and each folder in `modules/` in that module's
+*Communication*, *Mappable parameters* and *Interface*. Its module types are in
+`app.json`.
+
+- Its modules make one request each, so *Redact a file* takes documents and photos. For
+  video, audio and long scans, use Make's *HTTP → Make a request* module: `POST /v1/jobs`
+  with the file, a *Repeater* with *Sleep* polling `GET /v1/jobs/{id}` until `state` is
+  `ready`, then *Get a file* from the `download` link.
+- Make's own engine cannot run outside Make, so this app is **not tested end to end**.
+  `tests/test_make_app.py` checks that every module is complete, uses only the parameters
+  it declares, and calls endpoints and form fields the Unleak server really has. Check it
+  in Make's editor before relying on it.

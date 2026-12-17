@@ -1,0 +1,16 @@
+{
+  "name": "unleak",
+  "label": "Unleak",
+  "description": "Remove personal data from files and text, and check what a file gives away, with your own Unleak server.",
+  "theme": "#111113",
+  "language": "en",
+  "connection": {"name": "unleak", "label": "Unleak server", "type": "basic"},
+  "modules": [
+    {"name": "redactFile", "label": "Redact a file", "type": "action",
+     "description": "Removes personal data from a document or photo and checks the result."},
+    {"name": "checkFile", "label": "Check a file", "type": "action",
+     "description": "Finds what a file gives away, visible or hidden, without changing it."},
+    {"name": "redactText", "label": "Redact text", "type": "action",
+     "description": "Removes personal data from text."}
+  ]
+}

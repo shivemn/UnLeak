@@ -1,0 +1,22 @@
+{
+  "url": "/v1/quick",
+  "method": "POST",
+  "type": "multipart/form-data",
+  "body": {
+    "file": {
+      "value": "{{parameters.text}}",
+      "options": {
+        "filename": "text.txt",
+        "contentType": "text/plain"
+      }
+    },
+    "partial_aadhaar": "{{if(parameters.keepLastFourAadhaar; 'true'; 'false')}}"
+  },
+  "response": {
+    "type": "text",
+    "output": {
+      "text": "{{body}}",
+      "removed": "{{parseNumber(headers['x-unleak-edits'])}}"
+    }
+  }
+}
