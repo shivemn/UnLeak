@@ -1,0 +1,31 @@
+{
+  "manifest_version": 3,
+  "name": "Unleak: redact before you upload",
+  "short_name": "Unleak",
+  "version": "0.1.0",
+  "description": "Removes personal data (Aadhaar, PAN, phone numbers, faces, signatures) from a file before an AI chat or a website receives it, using your own Unleak server.",
+  "permissions": ["storage", "scripting"],
+  "host_permissions": ["http://localhost/*", "http://127.0.0.1/*"],
+  "optional_host_permissions": ["https://*/*", "http://*/*"],
+  "background": {"service_worker": "background.js"},
+  "content_scripts": [
+    {
+      "matches": [
+        "https://chatgpt.com/*", "https://chat.openai.com/*", "https://claude.ai/*",
+        "https://gemini.google.com/*", "https://copilot.microsoft.com/*", "https://www.perplexity.ai/*",
+        "https://chat.deepseek.com/*", "https://poe.com/*", "https://grok.com/*", "https://chat.mistral.ai/*",
+        "https://www.meta.ai/*"
+      ],
+      "js": ["content.js"],
+      "run_at": "document_start",
+      "all_frames": true
+    }
+  ],
+  "options_page": "options.html",
+  "action": {
+    "default_title": "Unleak",
+    "default_popup": "options.html",
+    "default_icon": {"16": "icons/icon16.png", "32": "icons/icon32.png"}
+  },
+  "icons": {"16": "icons/icon16.png", "48": "icons/icon48.png", "128": "icons/icon128.png"}
+}

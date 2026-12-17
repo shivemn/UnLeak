@@ -479,6 +479,14 @@ Scratch files are encrypted per job (AES-256-GCM) with a key kept in the job
 record and forgotten when the job ends, so anything a crash leaves behind is
 unreadable; the API and workers share `UNLEAK_SCRATCH_SECRET` to read the keys.
 
+## Integrations
+
+Unleak where files are already shared, each using your own Unleak server
+([docs/integrations.md](docs/integrations.md)):
+
+- **Browser extension** (`integrations/browser/`): files picked, dropped or pasted into
+  an AI chat, or any website you allow, are redacted before the page receives them.
+
 ## Development
 
 ```bash

@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Unleak</title>
+<style>
+  body { font: 14px/1.5 system-ui, sans-serif; margin: 0; padding: 16px 18px; width: 380px; color: #111113; background: #f6f3f0; }
+  h1 { font-size: 16px; margin: 0 0 4px; }
+  p { margin: 0 0 12px; color: #444; }
+  label { display: block; margin: 12px 0 4px; font-weight: 600; }
+  input[type=url], select { width: 100%; box-sizing: border-box; padding: 6px 8px; border: 1px solid #b1b0ae; border-radius: 6px; font: inherit; background: #fff; }
+  .row { display: flex; gap: 8px; align-items: center; margin-top: 12px; }
+  .row label { margin: 0; font-weight: normal; }
+  button { padding: 6px 12px; border-radius: 6px; border: 1px solid #111113; background: #111113; color: #f6f3f0; font: inherit; cursor: pointer; }
+  button.plain { background: #fff; color: #111113; }
+  #status { margin-top: 10px; min-height: 1.5em; }
+</style>
+</head>
+<body>
+<h1>Unleak</h1>
+<p>Files you upload to AI chats are cleaned first: identifiers, faces and signatures are removed by <em>your own</em> Unleak server. Nothing goes anywhere else.</p>
+
+<label for="server">Your Unleak server</label>
+<input id="server" type="url" placeholder="http://localhost:8000" required>
+
+<label for="onError">If a file cannot be cleaned</label>
+<select id="onError">
+  <option value="ask">Ask me</option>
+  <option value="block">Cancel the upload</option>
+  <option value="allow">Upload the original, and say so</option>
+</select>
+
+<div class="row">
+  <input id="allSites" type="checkbox">
+  <label for="allSites">Clean uploads on every website, not only AI chats</label>
+</div>
+
+<div class="row">
+  <button id="save">Save</button>
+  <button id="test" class="plain">Test the connection</button>
+</div>
+<div id="status" role="status"></div>
+<script src="options.js"></script>
+</body>
+</html>
