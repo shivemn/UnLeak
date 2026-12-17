@@ -338,3 +338,67 @@ apps → Create a new app*): `base.json` goes in *Base*, `connection/` in the co
   `tests/test_make_app.py` checks that every module is complete, uses only the parameters
   it declares, and calls endpoints and form fields the Unleak server really has. Check it
   in Make's editor before relying on it.
+
+## Before files are committed: pre-commit hook and GitHub Action
+
+Personal data ends up in repositories through sample documents, test fixtures, exported
+spreadsheets and screenshots. `unleak scan` checks many files at once, and so do the hook
+and the Action built on it. They find personal data anyone can see (Aadhaar, PAN, phone
+numbers, emails...) and what is hidden in a file: text under a black box, an old revision,
+metadata, comments. Values are always masked, and exit code 1 means something was found.
+
+```bash
+unleak scan                          # the current folder
+unleak scan docs/ --include documents --format sarif -o unleak.sarif
+unleak scan --hidden-only            # only what is hidden, for repositories of deliberate sample data
+unleak scan --types aadhaar,pan      # only these kinds of visible data
+```
+
+`--include documents` checks PDFs, Office files, text, CSV, email and pictures, and leaves
+source code alone, where any ten-digit number can look like a phone number. A
+`.unleakignore` file (globs, one per line, like `.gitignore`) lists files that are meant to
+be there.
+
+**pre-commit** (`.pre-commit-config.yaml`):
+
+```yaml
+repos:
+  - repo: https://github.com/shivemn/UnLeak
+    rev: v0.1.0            # a tag or commit of this repository
+    hooks:
+      - id: unleak          # visible personal data and hidden leaks
+      # - id: unleak-hidden # or only what is hidden
+```
+
+The hooks check document, spreadsheet, email and picture files only.
+
+**GitHub Action** (`.github/workflows/unleak.yml`):
+
+```yaml
+on: [pull_request]
+permissions:
+  contents: read
+  pull-requests: read
+jobs:
+  unleak:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: shivemn/UnLeak@v0.1.0
+        id: unleak
+      # Optional: findings in the Security tab (needs security-events: write).
+      # - uses: github/codeql-action/upload-sarif@v4
+      #   if: always()
+      #   with:
+      #     sarif_file: unleak.sarif
+```
+
+On a pull request it checks only the files the pull request adds or changes, which it reads
+from GitHub's API, so no git history is needed. On other events it checks the whole
+repository. Findings appear as annotations on the pull request's files and in the job
+summary. Inputs: `paths`, `include`, `ignore`, `types`, `hidden-only`, `media`, `fail` and
+`sarif`; outputs: `found` and `checked`.
+
+`tests/test_scan.py` covers the command (exit codes, ignore files, type filters, SARIF
+with line numbers, values never shown), the hooks' file patterns, and the Action's logic
+against a stand-in GitHub API (only a pull request's files, annotations, summary, outputs).

@@ -428,6 +428,42 @@ def worker(no_isolation: bool = typer.Option(False, help="Run stages in-process 
     serve_worker(isolate=not no_isolation)
 
 
+@app.command()
+def scan(
+    paths: list[Path] = typer.Argument(None, help="Files or folders. Default: the current folder."),
+    hidden_only: bool = typer.Option(False, help="Only hidden leaks (text under boxes, old revisions, "
+                                                 "metadata...), not personal data in plain sight."),
+    types: str = typer.Option("", help="Only these kinds of visible personal data, comma-separated, "
+                                       "e.g. aadhaar,pan,email."),
+    media: bool = typer.Option(False, help="Also read video and audio (slow)."),
+    ignore: list[str] = typer.Option(None, help="Skip paths matching this glob (repeatable); "
+                                                ".unleakignore is read too."),
+    include: str = typer.Option("", help="Only file names matching these globs, comma-separated; "
+                                         "'documents' means PDFs, Office files, text, CSV, email and pictures."),
+    fmt: str = typer.Option("text", "--format", help="text, json or sarif."),
+    output: Path = typer.Option(None, "-o", "--output", help="Write the json or sarif report here."),
+):
+    """Find personal data in many files: for commit hooks and CI. Exit code 1 means some was found."""
+    from unleak import scan as scanning
+
+    if fmt not in ("text", "json", "sarif"):
+        _fail("--format is text, json or sarif")
+    kinds = frozenset(t.strip().lower() for t in types.split(",") if t.strip())
+    globs = tuple(g.strip() for g in include.split(",") if g.strip())
+    if "documents" in globs:
+        globs = tuple(g for g in globs if g != "documents") + scanning.DOCUMENTS
+    options = scanning.Options(hidden_only=hidden_only, types=kinds, media=media, ignore=tuple(ignore or ()),
+                               include=globs)
+    results = scanning.scan(paths or [Path.cwd()], options)
+    report = {"text": scanning.text, "json": scanning.as_json, "sarif": scanning.sarif}[fmt](results)
+    if output and fmt != "text":
+        output.write_text(report + "\n", encoding="utf-8")
+        typer.echo(scanning.text(results))
+    else:
+        typer.echo(report)
+    raise typer.Exit(1 if any(r.hits for r in results) else 0)
+
+
 @app.command("mcp")
 def mcp_command(
     allow: list[Path] = typer.Option(None, "--allow", help="A folder the assistant may read and write in. "

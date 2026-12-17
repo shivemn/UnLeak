@@ -502,6 +502,8 @@ Unleak where files are already shared, each using your own Unleak server
   check files in folders you allow; they see only masked values.
 - **n8n, Zapier and Make** (`integrations/n8n`, `zapier`, `make`): redact a file, check a
   file, or redact text as a step in a workflow.
+- **pre-commit hook and GitHub Action** (`unleak scan`): stop documents, spreadsheets and
+  pictures with personal data from being committed; findings as pull-request annotations.
 
 ## Development
 

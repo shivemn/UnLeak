@@ -1,0 +1,15 @@
+# Unleak's hooks for https://pre-commit.com: stop files with personal data from being committed.
+- id: unleak
+  name: personal data in files (Unleak)
+  description: Finds Aadhaar, PAN, phone numbers, emails, faces and hidden leaks in documents, spreadsheets, emails and pictures.
+  entry: unleak scan
+  language: python
+  files: (?i)\.(pdf|docx?|xlsx?|pptx?|odt|ods|odp|rtf|txt|csv|tsv|eml|msg|jpe?g|png|webp|tiff?|heic|gif|bmp)$
+  require_serial: false
+- id: unleak-hidden
+  name: hidden leaks in documents (Unleak)
+  description: Only what is hidden in files (text under black boxes, old revisions, metadata, comments), not personal data in plain sight.
+  entry: unleak scan --hidden-only
+  language: python
+  files: (?i)\.(pdf|docx?|xlsx?|pptx?|odt|ods|odp|rtf|eml|msg|jpe?g|png|webp|tiff?|heic)$
+  require_serial: false

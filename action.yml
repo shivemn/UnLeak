@@ -1,0 +1,72 @@
+name: Unleak personal data check
+description: >-
+  Finds personal data in the documents, spreadsheets, emails and pictures a pull request adds:
+  Aadhaar, PAN, phone numbers, emails, faces, and what is hidden in files (text under black
+  boxes, old revisions, metadata). Values are always masked.
+author: shivemn
+branding:
+  icon: eye-off
+  color: blue
+inputs:
+  paths:
+    description: >-
+      Files or folders to check, separated by spaces. Default: the files a pull request adds or changes, or the whole repository on other events.
+    default: ""
+  include:
+    description: File names to check, as comma-separated globs. "documents" means PDFs, Office files, text, CSV, email and pictures; "*" checks every file, source code too.
+    default: documents
+  ignore:
+    description: Paths to skip, as comma-separated globs. A .unleakignore file at the repository root is read too.
+    default: ""
+  types:
+    description: >-
+      Only these kinds of visible personal data, comma-separated (for example aadhaar,pan). Default: all.
+    default: ""
+  hidden-only:
+    description: Only hidden leaks (text under boxes, old revisions, metadata), not personal data in plain sight.
+    default: "false"
+  media:
+    description: Also read video and audio files (slow).
+    default: "false"
+  fail:
+    description: Fail the job when personal data is found.
+    default: "true"
+  sarif:
+    description: Where to write a SARIF report, for github/codeql-action/upload-sarif. Empty for none.
+    default: unleak.sarif
+  python-version:
+    description: The Python to install Unleak with.
+    default: "3.12"
+outputs:
+  found:
+    description: How many files hold personal data.
+    value: ${{ steps.scan.outputs.found }}
+  checked:
+    description: How many files were checked.
+    value: ${{ steps.scan.outputs.checked }}
+  sarif:
+    description: The SARIF report's path.
+    value: ${{ inputs.sarif }}
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v6
+      with:
+        python-version: ${{ inputs.python-version }}
+    - name: Install Unleak
+      shell: bash
+      run: python -m pip install --quiet "${{ github.action_path }}"
+    - name: Check for personal data
+      id: scan
+      shell: bash
+      env:
+        UNLEAK_PATHS: ${{ inputs.paths }}
+        UNLEAK_INCLUDE: ${{ inputs.include }}
+        UNLEAK_IGNORE: ${{ inputs.ignore }}
+        UNLEAK_TYPES: ${{ inputs.types }}
+        UNLEAK_HIDDEN_ONLY: ${{ inputs.hidden-only }}
+        UNLEAK_MEDIA: ${{ inputs.media }}
+        UNLEAK_FAIL: ${{ inputs.fail }}
+        UNLEAK_SARIF: ${{ inputs.sarif }}
+        GITHUB_TOKEN: ${{ github.token }}
+      run: python -m unleak.github_action
