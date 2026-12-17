@@ -65,3 +65,9 @@ class Settings:
     video_memory_mb: int = field(default_factory=lambda: int(_env("VIDEO_MEMORY_MB", "8192")))
     video_cpu_s: int = field(default_factory=lambda: int(_env("VIDEO_CPU_S", "3600")))
     video_threads: int = field(default_factory=lambda: int(_env("VIDEO_THREADS", "2")))
+    # Integrations (docs/integrations.md): each is off until its settings are given.
+    whatsapp_token: str = field(default_factory=lambda: _env("WHATSAPP_TOKEN", ""))
+    whatsapp_phone_id: str = field(default_factory=lambda: _env("WHATSAPP_PHONE_ID", ""))
+    whatsapp_verify_token: str = field(default_factory=lambda: _env("WHATSAPP_VERIFY_TOKEN", ""))
+    whatsapp_app_secret: str = field(default_factory=lambda: _env("WHATSAPP_APP_SECRET", ""))
+    whatsapp_graph_version: str = field(default_factory=lambda: _env("WHATSAPP_GRAPH_VERSION", "v23.0"))

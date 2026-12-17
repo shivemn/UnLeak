@@ -109,6 +109,8 @@ def _rate_limited(request: Request) -> bool:
         return False
     if request.method in ("GET", "HEAD") and (path.startswith("/v1/jobs/") or path == "/v1/config"):
         return False
+    if path.startswith("/v1/integrations/"):
+        return False  # webhooks: each is authenticated by its sender's signature, from a few addresses
     return True
 
 
@@ -447,6 +449,12 @@ def create_app(settings: Settings | None = None, service: JobService | None = No
         if service.queue is not None:
             lines.append(f"unleak_queue_depth {service.queue.depth()}")
         return PlainTextResponse("\n".join(lines) + "\n")
+
+    from unleak.service.integrations import whatsapp
+
+    if whatsapp.configured(settings):
+        app.include_router(wa := whatsapp.router(settings, service))
+        app.state.whatsapp = wa.whatsapp
 
     # Last, so every API route above wins: the page and its files at /.
     if WEB.is_dir():

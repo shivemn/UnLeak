@@ -31,3 +31,35 @@ Limits: a site that reads files through the File System Access API
 a file over the server's upload limit (`UNLEAK_MAX_UPLOAD_MB`) is refused.
 `tests/test_browser_extension.py` loads the extension into Chromium and checks a picked
 and a dropped file, and that an upload is stopped, not leaked, when the server is down.
+
+## WhatsApp: forward a file, get it back redacted
+
+Send or forward a document or a photo to your Unleak number on WhatsApp, and the
+redacted copy comes back as a reply to it, with a line saying what was removed. A text
+message gets a short explanation; a file Unleak cannot read gets a plain refusal, and
+nothing is sent back unchecked.
+
+- **Meta's WhatsApp Cloud API.** Meta posts each message to
+  `/v1/integrations/whatsapp/webhook`, signed with your app's secret; a delivery without
+  a valid signature is refused before anything is read. The answer to Meta is immediate,
+  and the file is cleaned afterwards as an ordinary job (in the worker's sandbox).
+- **Photos come back as documents**, so WhatsApp does not recompress them.
+- **Nothing is kept.** The job and its files are deleted as soon as the reply is sent;
+  phone numbers never reach the logs (only a hash does). WhatsApp delivers some messages
+  twice; each is answered once.
+
+Set it up:
+1. In [Meta for Developers](https://developers.facebook.com/), create a Business app with
+   WhatsApp, add a phone number, and create a permanent system-user token with
+   `whatsapp_business_messaging`.
+2. Set `UNLEAK_WHATSAPP_TOKEN`, `UNLEAK_WHATSAPP_PHONE_ID` (the number's ID),
+   `UNLEAK_WHATSAPP_APP_SECRET` (the app's secret) and `UNLEAK_WHATSAPP_VERIFY_TOKEN`
+   (any string), and restart Unleak. Without all four there is no webhook.
+3. In the app's WhatsApp configuration, set the callback URL to
+   `https://<your server>/v1/integrations/whatsapp/webhook`, the verify token to the same
+   string, and subscribe to `messages`.
+
+Meta charges per conversation beyond its free allowance, and files sent over WhatsApp
+pass through Meta, as they already do when shared there. `tests/test_whatsapp.py`
+simulates the Graph API: signature check, handshake, a document and a photo answered
+redacted, duplicates, text, and an unreadable file.
