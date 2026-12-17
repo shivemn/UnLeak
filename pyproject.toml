@@ -87,6 +87,8 @@ trustmark = ["trustmark>=0.9"]
 # GLiNER 0.2.30 needs transformers < 5.23, whose DeBERTa code uses torch.jit.script,
 # which PyTorch 2.16 removed: torch stays below 2.16 until GLiNER allows a newer transformers.
 ner = ["gliner>=0.2.30,<0.3", "torch>=2.2,<2.16"]
+# Unleak as an MCP server for AI assistants: `unleak mcp`.
+mcp = ["mcp>=1.9"]  # 1.9 or later (tool annotations); 1.x and 2.x both work
 dev = [
   "pytest>=8.0",
   "pytest-xdist>=3.6",
@@ -95,6 +97,7 @@ dev = [
   "fakeredis>=2.23",
   "scikit-image>=0.22",  # the public-domain astronaut photo used by face tests
   "pdqhash>=0.2",  # StopNCII's photo fingerprint: Trace marks must not change it
+  "mcp>=1.9",  # the MCP server's tests
   "ruff>=0.5",
   "mypy>=1.10",
   "unleak[server]",

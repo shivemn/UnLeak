@@ -230,3 +230,52 @@ Where it appears:
 - **The WhatsApp bot.** A message that mentions a leak, nudes, a morphed picture,
   sextortion and the like gets the guidance in reply. The reply says the person need not
   send the image to anyone, the bot included.
+
+## AI assistants (MCP): redact and check files from Claude, Cursor and others
+
+`unleak mcp` runs Unleak as a [Model Context Protocol](https://modelcontextprotocol.io)
+server, so an AI assistant on your computer can redact and check your files:
+
+| Tool | What it does |
+|---|---|
+| `redact_file` | Removes personal data, verifies the result, and saves `FILE.redacted.EXT` beside the original (never over it). |
+| `check_file` | Says what a file gives away, visible or hidden (text under boxes, old revisions, metadata...), without changing it. |
+| `redact_text` | Cleans text before it is pasted, posted or sent. |
+| `find_personal_data` | Lists the files in a folder that hold personal data (videos and audio only if asked). |
+
+**What the assistant sees is masked.** It gets the type, where it was found, and a preview such
+as `••••••••••0124`, never the value itself. An assistant's context is one of the places
+personal data should not go.
+
+**Only the folders you allow.** Files are read and written only inside the folders given
+with `--allow`, after following links, so a link cannot lead out. Without `--allow`, the
+folder `unleak mcp` starts in is the only one allowed.
+
+```bash
+pip install 'unleak[mcp]'
+```
+
+Claude Desktop (*Settings → Developer → Edit Config*, `claude_desktop_config.json`):
+
+```json
+{
+  "mcpServers": {
+    "unleak": {
+      "command": "unleak",
+      "args": ["mcp", "--allow", "/Users/you/Documents", "--allow", "/Users/you/Downloads"]
+    }
+  }
+}
+```
+
+Claude Code: `claude mcp add unleak -- unleak mcp --allow ~/Documents`. Cursor, Windsurf and
+other MCP clients take the same command and arguments.
+
+**With your Unleak server:** add `--server https://unleak.example.org` to send the work to
+your server instead of doing it on the computer. It is lighter on a laptop and uses the
+server's models. Answers look the same.
+
+Works with MCP Python SDK 1.9 and later, including 2.x. `tests/test_mcp.py` covers each
+tool, values never appearing in answers, refusals outside the allowed folders (paths,
+`..` and links), refusals to overwrite, the server mode against a real Unleak server, and
+`unleak mcp` started over stdio as an assistant starts it.

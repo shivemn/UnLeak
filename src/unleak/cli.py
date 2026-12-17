@@ -428,5 +428,23 @@ def worker(no_isolation: bool = typer.Option(False, help="Run stages in-process 
     serve_worker(isolate=not no_isolation)
 
 
+@app.command("mcp")
+def mcp_command(
+    allow: list[Path] = typer.Option(None, "--allow", help="A folder the assistant may read and write in. "
+                                                           "Repeat for more; the default is the current folder."),
+    server: str = typer.Option(None, help="Send the work to this Unleak server instead of doing it here."),
+):
+    """Run Unleak as an MCP server (over stdio) for AI assistants: Claude Desktop, Claude Code, Cursor."""
+    try:
+        from unleak import mcp_server
+    except ImportError:
+        _fail("the MCP server needs the MCP SDK: pip install 'unleak[mcp]'")
+    folders = [p.expanduser() for p in (allow or [Path.cwd()])]
+    for folder in folders:
+        if not folder.is_dir():
+            _fail(f"not a folder: {folder}")
+    mcp_server.main(folders, server)
+
+
 if __name__ == "__main__":
     sys.exit(app())

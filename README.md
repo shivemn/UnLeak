@@ -498,6 +498,8 @@ Unleak where files are already shared, each using your own Unleak server
   copy (Aadhaar keeps its last four digits).
 - **StopNCII guidance** (Trace's evidence report, `GET /v1/trace/stopncii`, the WhatsApp
   bot): what to do when an intimate image or video is out, and which copy to report.
+- **AI assistants (MCP)**: `unleak mcp` lets Claude, Cursor and other assistants redact and
+  check files in folders you allow; they see only masked values.
 
 ## Development
 
