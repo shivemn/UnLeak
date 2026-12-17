@@ -345,7 +345,8 @@ Personal data ends up in repositories through sample documents, test fixtures, e
 spreadsheets and screenshots. `unleak scan` checks many files at once, and so do the hook
 and the Action built on it. They find personal data anyone can see (Aadhaar, PAN, phone
 numbers, emails...) and what is hidden in a file: text under a black box, an old revision,
-metadata, comments. Values are always masked, and exit code 1 means something was found.
+metadata, comments. Values are always masked. Exit code 1 means something was found; 2 means
+a file Unleak should read could not be read, which fails the check rather than passing it.
 
 ```bash
 unleak scan                          # the current folder

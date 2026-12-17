@@ -4,6 +4,8 @@
   description: Finds Aadhaar, PAN, phone numbers, emails, faces and hidden leaks in documents, spreadsheets, emails and pictures.
   entry: unleak scan
   language: python
+  # Reading PDFs and pictures needs the image extra; pip takes it from this repository.
+  additional_dependencies: ["unleak[image]"]
   files: (?i)\.(pdf|docx?|xlsx?|pptx?|odt|ods|odp|rtf|txt|csv|tsv|eml|msg|jpe?g|png|webp|tiff?|heic|gif|bmp)$
   require_serial: false
 - id: unleak-hidden
@@ -11,5 +13,6 @@
   description: Only what is hidden in files (text under black boxes, old revisions, metadata, comments), not personal data in plain sight.
   entry: unleak scan --hidden-only
   language: python
+  additional_dependencies: ["unleak[image]"]
   files: (?i)\.(pdf|docx?|xlsx?|pptx?|odt|ods|odp|rtf|eml|msg|jpe?g|png|webp|tiff?|heic)$
   require_serial: false

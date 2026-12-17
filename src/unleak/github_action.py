@@ -109,13 +109,17 @@ def main() -> int:
     if sarif_path:
         Path(sarif_path).write_text(scanning.sarif(results) + "\n", encoding="utf-8")
     found = sum(1 for r in results if r.hits)
+    for r in results:
+        if r.error:
+            print(f"::error file={_escape(r.path, True)},title=Unleak could not read this file::{_escape(r.error)}")
     if _env("GITHUB_STEP_SUMMARY"):
         with open(_env("GITHUB_STEP_SUMMARY"), "a", encoding="utf-8") as f:
             f.write(summary(results))
     if _env("GITHUB_OUTPUT"):
         with open(_env("GITHUB_OUTPUT"), "a", encoding="utf-8") as f:
-            f.write(f"found={found}\nchecked={sum(1 for r in results if not r.skipped)}\n")
-    return 1 if found and _env("UNLEAK_FAIL", "true").lower() != "false" else 0
+            f.write(f"found={found}\nchecked={sum(1 for r in results if not r.skipped and not r.error)}\n")
+    code = scanning.exit_code(results)
+    return code if code and _env("UNLEAK_FAIL", "true").lower() != "false" else 0
 
 
 if __name__ == "__main__":

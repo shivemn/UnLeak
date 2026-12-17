@@ -443,7 +443,8 @@ def scan(
     fmt: str = typer.Option("text", "--format", help="text, json or sarif."),
     output: Path = typer.Option(None, "-o", "--output", help="Write the json or sarif report here."),
 ):
-    """Find personal data in many files: for commit hooks and CI. Exit code 1 means some was found."""
+    """Find personal data in many files: for commit hooks and CI. Exit code 1 means some was found;
+    2 means a file Unleak should read could not be read."""
     from unleak import scan as scanning
 
     if fmt not in ("text", "json", "sarif"):
@@ -461,7 +462,7 @@ def scan(
         typer.echo(scanning.text(results))
     else:
         typer.echo(report)
-    raise typer.Exit(1 if any(r.hits for r in results) else 0)
+    raise typer.Exit(scanning.exit_code(results))
 
 
 @app.command("mcp")

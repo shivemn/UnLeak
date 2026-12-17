@@ -47,7 +47,8 @@ class FileResult:
     path: str
     kind: str = ""
     hits: list[Hit] = field(default_factory=list)
-    skipped: str = ""  # why it was not read
+    skipped: str = ""  # why it was not read: a kind Unleak does not take, or left out on purpose
+    error: str = ""  # a file Unleak should read but could not: the check fails rather than pass it
 
 
 @dataclass
@@ -142,7 +143,7 @@ def check(path: Path, root: Path, options: Options, max_bytes: int = 100 << 20) 
         result.skipped = "not a kind of file Unleak reads"
         return result
     except OSError as exc:
-        result.skipped = f"could not be read ({exc.strerror or exc})"
+        result.error = f"could not be read ({exc.strerror or exc})"
         return result
     result.kind = kind.value
     if kind in MEDIA and not options.media:
@@ -151,7 +152,9 @@ def check(path: Path, root: Path, options: Options, max_bytes: int = 100 << 20) 
     try:
         report = pipeline.audit(data)
     except (ValueError, LookupError) as exc:
-        result.skipped = f"could not be read: {str(exc)[:200]}"
+        result.error = str(exc)[:200]
+        if "ModuleNotFoundError" in result.error or "ImportError" in result.error:
+            result.error += " (this install of Unleak lacks a part it needs: pip install 'unleak[image]')"
         return result
     for f in report.findings:
         if f.type is FindingType.NOT_CHECKED:
@@ -193,7 +196,12 @@ def text(results: list[FileResult]) -> str:
                 lines.append(f"  {h.where}: hidden: {HIDDEN_NAMES.get(h.what, h.what)}"
                              f"{' ' + h.preview if h.preview else ''}{' (' + h.detail + ')' if h.detail else ''}")
     found = [r for r in results if r.hits]
-    checked = sum(1 for r in results if not r.skipped)
+    errors = [r for r in results if r.error]
+    checked = sum(1 for r in results if not r.skipped and not r.error)
+    if errors:
+        lines.append("")
+        lines.append(f"Could not check {len(errors)} file{'s' if len(errors) != 1 else ''}:")
+        lines += [f"  {r.path}: {r.error}" for r in errors]
     if found:
         lines.append("")
         lines.append(f"Personal data in {len(found)} of {checked} file{'s' if checked != 1 else ''} checked. "
@@ -203,8 +211,16 @@ def text(results: list[FileResult]) -> str:
     return "\n".join(lines)
 
 
+def exit_code(results: list[FileResult]) -> int:
+    """1: personal data found. 2: nothing found, but a file Unleak should read could not be.
+    0: clean."""
+    if any(r.hits for r in results):
+        return 1
+    return 2 if any(r.error for r in results) else 0
+
+
 def as_json(results: list[FileResult]) -> str:
-    return json.dumps({"files": [{"path": r.path, "kind": r.kind, "skipped": r.skipped,
+    return json.dumps({"files": [{"path": r.path, "kind": r.kind, "skipped": r.skipped, "error": r.error,
                                   "found": [h.__dict__ for h in r.hits]} for r in results]}, indent=2)
 
 

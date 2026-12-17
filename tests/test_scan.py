@@ -189,3 +189,23 @@ def test_the_action_definition_passes_every_input_on():
     passed = set(re.findall(r"inputs\.([\w-]+)", json.dumps(step["env"])))
     assert passed == set(action["inputs"]) - {"python-version"}
     assert action["outputs"]["found"]["value"] == "${{ steps.scan.outputs.found }}"
+
+
+def test_a_file_unleak_should_read_but_cannot_fails_the_check(repo):
+    (repo / "broken.pdf").write_bytes(b"%PDF-1.7\n" + b"\x00garbage" * 50)
+    r = _cli("broken.pdf", "notes.txt")
+    assert r.returncode == 2  # not a pass: nothing can be said about it
+    assert "Could not check 1 file:\n  broken.pdf:" in r.stdout
+
+
+def test_a_missing_part_of_unleak_says_how_to_add_it(repo, monkeypatch):
+    from unleak import pipeline
+
+    def missing(data):
+        raise ValueError("could not read pdf: ModuleNotFoundError at scan.py:17")
+
+    monkeypatch.setattr(pipeline, "audit", missing)
+    results = scanning.scan([repo / "docs" / "lease.pdf"], scanning.Options(), repo)
+    assert scanning.exit_code(results) == 2
+    assert "pip install 'unleak[image]'" in results[0].error
+    assert "Could not check 1 file" in scanning.text(results)
