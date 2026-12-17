@@ -514,6 +514,8 @@ Unleak where files are already shared, each using your own Unleak server
   the Files menu.
 - **Slack and Teams bots**: send the bot a file and get a redacted copy back; in Slack, also
   *Redact with Unleak* on any message, and private warnings in channels.
+- **Right-click on the desktop** (`unleak desktop install`): *Redact with Unleak* and *Check
+  with Unleak* in Explorer, Finder, GNOME Files, Dolphin and Nemo.
 
 ## Development
 

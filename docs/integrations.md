@@ -559,3 +559,31 @@ for this bot's app ID, naming the service the reply goes to. Others are refused.
 Web API (with its upload flow) and for Microsoft's sign-in, Bot Connector and OneDrive upload
 slot, with requests signed as Slack and Microsoft sign them. Neither bot has been installed
 in a real workspace from here.
+
+## Right-click "Redact with Unleak" on the desktop
+
+```bash
+unleak desktop install                                    # the work is done on this computer
+unleak desktop install --server https://unleak.example.org  # or by your Unleak server
+unleak desktop uninstall
+```
+
+This adds **Redact with Unleak** and **Check with Unleak** to the file manager's menu, for
+the current user only, with no administrator rights:
+
+- **Windows:** Explorer's menu for any file (on Windows 11, under *Show more options*). It
+  runs through `pythonw`, so no console window opens.
+- **macOS:** Finder → right-click → *Quick Actions*, as two Automator services in
+  `~/Library/Services`.
+- **Linux:** GNOME Files (*Scripts*), KDE Dolphin (a service menu) and Cinnamon Nemo (an
+  action).
+
+Redacting writes `NAME.redacted.EXT` beside each chosen file, or `NAME.redacted (2).EXT` if
+that name is taken. It never changes the original. Checking lists what a file gives away,
+masked. The result appears in a dialog (on Linux through `zenity`, `kdialog` or
+`notify-send`, whichever is there).
+
+`tests/test_desktop.py` installs the Linux entries and runs them as GNOME Files and Nemo run
+them, locally and against a server. It also checks the Windows registry entries and the
+macOS Quick Action as generated data. The Windows and macOS entries have not been tried on
+those systems from here.

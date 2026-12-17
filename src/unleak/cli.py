@@ -465,6 +465,30 @@ def scan(
     raise typer.Exit(scanning.exit_code(results))
 
 
+desktop_app = typer.Typer(no_args_is_help=True, help="Right-click Redact with Unleak and Check with Unleak "
+                                                     "in the file manager.")
+app.add_typer(desktop_app, name="desktop")
+
+
+@desktop_app.command("install")
+def desktop_install(server: str = typer.Option(None, help="Send the work to this Unleak server instead of "
+                                                         "doing it on this computer.")):
+    """Add Redact with Unleak and Check with Unleak to this user's file manager."""
+    from unleak import desktop
+
+    for line in desktop.install(server):
+        typer.echo(f"added: {line}")
+
+
+@desktop_app.command("uninstall")
+def desktop_uninstall():
+    """Take the menu entries out again."""
+    from unleak import desktop
+
+    gone = desktop.uninstall()
+    typer.echo("\n".join(f"removed: {g}" for g in gone) or "nothing to remove")
+
+
 @app.command("mcp")
 def mcp_command(
     allow: list[Path] = typer.Option(None, "--allow", help="A folder the assistant may read and write in. "
