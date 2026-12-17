@@ -504,6 +504,10 @@ Unleak where files are already shared, each using your own Unleak server
   file, or redact text as a step in a workflow.
 - **pre-commit hook and GitHub Action** (`unleak scan`): stop documents, spreadsheets and
   pictures with personal data from being committed; findings as pull-request annotations.
+- **Python SDK** (`sdk/python`, `unleak-client`): the API from Python, sync and async, needing
+  only `httpx`.
+- **S3 trigger** (`integrations/s3`): files put in a bucket's `inbox/` come out redacted in
+  `redacted/` (AWS Lambda, SAM template).
 
 ## Development
 

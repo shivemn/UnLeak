@@ -403,3 +403,48 @@ summary. Inputs: `paths`, `include`, `ignore`, `types`, `hidden-only`, `media`, 
 `tests/test_scan.py` covers the command (exit codes, ignore files, type filters, SARIF
 with line numbers, values never shown), the hooks' file patterns, and the Action's logic
 against a stand-in GitHub API (only a pull request's files, annotations, summary, outputs).
+
+## Python SDK
+
+`sdk/python` is `unleak-client`, a small client for an Unleak server. It needs only `httpx`
+and runs on Python 3.9 and later, so apps, scripts and serverless functions can use Unleak
+without installing it. See [its README](../sdk/python/README.md).
+
+```python
+from unleak_client import Unleak
+
+unleak = Unleak("https://unleak.example.org")
+unleak.redact("lease.pdf").save("lease.redacted.pdf")
+report = unleak.check("from-the-bank.pdf")       # report.clean, report.findings (masked)
+```
+
+It covers redact (documents and photos at once; video, audio, long scans and name search
+through a job it polls, cancelled if it outlasts `timeout`), check, redact_text, shield,
+and Trace's mark, read and evidence. `AsyncUnleak` offers the same as coroutines, and
+errors are typed (`Unsupported`, `TooLarge`, `RateLimited`, `JobFailed`, `TimedOut`). Install
+it with `pip install ./sdk/python` until it is published. `tests/test_sdk.py` runs both
+clients against a real Unleak server.
+
+## S3: redact files as they arrive in a bucket
+
+`integrations/s3` is an AWS Lambda function with an AWS SAM template. It creates a
+private, encrypted bucket. Each file put under `inbox/` is redacted by your Unleak server,
+and the copy is written under `redacted/` with the same path, as `NAME.redacted.EXT`.
+
+- The original is tagged `unleak=redacted`, or deleted with `DeleteOriginal=true`.
+  Originals expire after `OriginalsExpireDays` (7) either way.
+- Files Unleak does not read are tagged `unleak=unsupported`, and files over `MAX_MB` are
+  tagged `unleak=too-large`. If the server cannot be reached, the call fails, Lambda
+  retries twice, and the file then goes to the failure queue.
+- It also takes EventBridge's "Object Created" events, and can write to another bucket
+  (`OUTPUT_BUCKET`).
+
+```bash
+cd integrations/s3
+sam build && sam deploy --guided     # asks for UnleakServer, and optionally a token
+```
+
+The function sends files to your Unleak server, so the server must be reachable from the
+Lambda function, over the internet or inside your VPC. `tests/test_s3_trigger.py` runs
+the handler against simulated S3 (moto) and a real Unleak server. `cfn-lint` passes on the
+template; it has not been deployed from here.

@@ -1,0 +1,113 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: >-
+  Unleak's S3 trigger: files put under inbox/ in a new, private bucket are redacted by your
+  Unleak server, and the copies written under redacted/.
+
+Parameters:
+  UnleakServer:
+    Type: String
+    Description: Your Unleak server's address, e.g. https://unleak.example.org
+  UnleakToken:
+    Type: String
+    NoEcho: true
+    Default: ""
+    Description: Only if your Unleak server sits behind a gateway that asks for a token.
+  InputPrefix:
+    Type: String
+    Default: inbox/
+  OutputPrefix:
+    Type: String
+    Default: redacted/
+  DeleteOriginal:
+    Type: String
+    AllowedValues: ["true", "false"]
+    Default: "false"
+    Description: Delete each original once its redacted copy is written (otherwise it is tagged unleak=redacted).
+  KeepLastFourAadhaar:
+    Type: String
+    AllowedValues: ["true", "false"]
+    Default: "false"
+  OriginalsExpireDays:
+    Type: Number
+    Default: 7
+    Description: Days after which originals under the input prefix are deleted anyway.
+
+Resources:
+  Files:
+    Type: AWS::S3::Bucket
+    Properties:
+      # Named rather than referenced, so the function's policy and the bucket's notification
+      # do not depend on each other.
+      BucketName: !Sub "${AWS::StackName}-files-${AWS::AccountId}"
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      LifecycleConfiguration:
+        Rules:
+          - Id: originals-expire
+            Status: Enabled
+            Prefix: !Ref InputPrefix
+            ExpirationInDays: !Ref OriginalsExpireDays
+
+  Failures:
+    Type: AWS::SQS::Queue
+    Properties:
+      MessageRetentionPeriod: 1209600
+      SqsManagedSseEnabled: true
+
+  Redact:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: makefile
+    Properties:
+      CodeUri: .
+      Handler: handler.handler
+      Runtime: python3.12
+      Architectures: [arm64]
+      MemorySize: 512
+      Timeout: 900
+      Environment:
+        Variables:
+          UNLEAK_SERVER: !Ref UnleakServer
+          UNLEAK_TOKEN: !Ref UnleakToken
+          INPUT_PREFIX: !Ref InputPrefix
+          OUTPUT_PREFIX: !Ref OutputPrefix
+          DELETE_ORIGINAL: !Ref DeleteOriginal
+          KEEP_LAST_FOUR_AADHAAR: !Ref KeepLastFourAadhaar
+      Policies:
+        - S3CrudPolicy:
+            BucketName: !Sub "${AWS::StackName}-files-${AWS::AccountId}"
+        - SQSSendMessagePolicy:
+            QueueName: !GetAtt Failures.QueueName
+      EventInvokeConfig:
+        MaximumRetryAttempts: 2
+        DestinationConfig:
+          OnFailure:
+            Type: SQS
+            Destination: !GetAtt Failures.Arn
+      Events:
+        NewFile:
+          Type: S3
+          Properties:
+            Bucket: !Ref Files
+            Events: s3:ObjectCreated:*
+            Filter:
+              S3Key:
+                Rules:
+                  - Name: prefix
+                    Value: !Ref InputPrefix
+
+Outputs:
+  Bucket:
+    Description: Put files under the input prefix here; redacted copies appear under the output prefix.
+    Value: !Ref Files
+  FailureQueue:
+    Description: Files that could not be redacted after retries.
+    Value: !Ref Failures

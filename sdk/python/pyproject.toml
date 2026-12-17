@@ -1,0 +1,27 @@
+[build-system]
+requires = ["hatchling>=1.24"]
+build-backend = "hatchling.build"
+
+[project]
+name = "unleak-client"
+version = "0.1.0"
+description = "A small client for an Unleak server: redact and check files, and mark copies with Trace, from Python."
+readme = "README.md"
+license = "AGPL-3.0-only"
+requires-python = ">=3.9"
+dependencies = ["httpx>=0.25"]
+keywords = ["privacy", "redaction", "pii", "aadhaar", "unleak"]
+
+[project.urls]
+Homepage = "https://github.com/shivemn/UnLeak"
+Documentation = "https://github.com/shivemn/UnLeak/blob/main/docs/integrations.md"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/unleak_client"]
+
+[tool.ruff]
+target-version = "py39"  # the client supports Python 3.9: type aliases stay Union[...]
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B"]

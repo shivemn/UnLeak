@@ -1,0 +1,10 @@
+version = 0.1
+
+[default.build.parameters]
+# The Makefile installs the client from ../../sdk/python, so build here, not in a copy.
+build_in_source = true
+
+[default.deploy.parameters]
+capabilities = "CAPABILITY_IAM"
+resolve_s3 = true
+confirm_changeset = true
