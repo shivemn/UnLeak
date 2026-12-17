@@ -16,6 +16,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import logging
+import re
 import time
 
 import httpx
@@ -24,6 +25,7 @@ from fastapi.responses import PlainTextResponse
 
 from unleak.core.sniff import UnsupportedFile, sniff
 from unleak.service.integrations import clean, summary, who
+from unleak.trace import takedown
 
 log = logging.getLogger("unleak.whatsapp")
 PATH = "/v1/integrations/whatsapp/webhook"
@@ -41,7 +43,16 @@ _MIME = {"pdf": "application/pdf", "jpg": "image/jpeg", "png": "image/png", "web
          "pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation"}
 HELP = ("Send me a document or a photo (as a file, or forwarded) and I will send it back with the "
         "personal data removed: Aadhaar and PAN numbers, phone numbers, faces, signatures and more. "
-        "Nothing is kept: each file is deleted as soon as the clean copy is sent.")
+        "Nothing is kept: each file is deleted as soon as the clean copy is sent.\n\n"
+        "If an intimate photo or video of you is being shared, write \"leaked\" and I will tell you how "
+        "to stop it spreading.")
+
+# Someone writing about an intimate image or video that is out, or a threat to share one.
+_LEAKED = re.compile(r"\b(leak|leaked|nude|nudes|intimate|morph|morphed|sextortion|blackmail|stopncii|"
+                     r"private (photo|pic|picture|video)s?)\b", re.IGNORECASE)
+_STEPS = takedown.steps(takedown.Case(intimate=True), in_report=False)
+SPREAD = ("I'm sorry this is happening. You can stop it spreading, and you don't have to send the image "
+          "to anyone, including me.\n\n" + "\n\n".join(f"{n}. {step}" for n, step in enumerate(_STEPS, 1)))
 
 
 def configured(settings) -> bool:
@@ -90,7 +101,8 @@ class WhatsApp:
     def handle(self, message: dict) -> None:
         sender, mid, kind = message.get("from", ""), message.get("id", ""), message.get("type", "")
         if kind not in _MEDIA:
-            self.send_text(sender, HELP, mid)
+            text = ((message.get("text") or {}).get("body") or "") if kind == "text" else ""
+            self.send_text(sender, SPREAD if _LEAKED.search(text) else HELP, mid)
             return
         media = message.get(kind) or {}
         log.info("whatsapp %s from %s", kind, who(sender))

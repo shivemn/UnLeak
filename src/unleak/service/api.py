@@ -391,6 +391,14 @@ def create_app(settings: Settings | None = None, service: JobService | None = No
         return {"key_id": ring.current.key_id, "public_key": _b64(ring.current.public_key_raw),
                 "previous": [{"key_id": k.key_id, "public_key": _b64(k.public_key_raw)} for k in ring.previous]}
 
+    @app.get("/v1/trace/stopncii")
+    def stopncii(kind: str | None = Query(None, pattern="^(image|video)$")):
+        """What to do when an intimate image or video is shared without consent: StopNCII.org,
+        which copy to make its case from, and where to report. For pages, bots and apps."""
+        case = takedown.Case(intimate=True, suspect_kind=kind)
+        return {"as_of": takedown.AS_OF, "steps": takedown.steps(case, in_report=False),
+                "text": takedown.stopncii_guidance(case, in_report=False), "links": takedown.LINKS}
+
     @app.post("/v1/trace/mark")
     async def trace_mark(file: UploadFile = File(...), recipient: str | None = Form(None),
                          purpose: str = Form(""), label_sha256: str | None = Form(None)):

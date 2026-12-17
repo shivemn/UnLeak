@@ -201,3 +201,32 @@ exist and the page says DigiLocker is not set up.
 verifier, client secret, redirect URI and bearer token. It masks a synthetic Aadhaar with
 and without the last four digits, and refuses forged cookies, sign-ins finished in another
 browser, and form posts. It also runs the whole sign-in and download in Chromium.
+
+## StopNCII: when an intimate image or video is out
+
+[StopNCII.org](https://stopncii.org) lets an adult stop an intimate image from spreading
+on its partner platforms. The person's own device makes a fingerprint (hash) of the image,
+and only the fingerprint is shared. StopNCII has no API for others to submit to, by
+design, so Unleak does not submit anything. It tells people what to do, and which copy to
+use:
+
+- **Photos** are matched by how they look (PDQ). A case made from the original also
+  catches the copies sent to others and recompressed reposts. Copies marked by Trace or
+  protected by Shield still match: on test photos, they changed the 256-bit fingerprint by
+  at most 2 bits, also after JPEG recompression, and platforms count up to 31 as the same
+  photo. `tests/test_stopncii.py` measures this on every run for Trace (with `pdqhash`).
+- **Videos** are matched only as exact files (MD5), so the case must be made from the very
+  copy that is circulating.
+- Anyone who was under 18 in the image is sent to Take It Down (NCMEC). Every version of
+  the guidance gives India's cybercrime helpline (1930) and emergency number (112).
+
+Where it appears:
+
+- **Trace's evidence report.** When *It is an intimate image* is ticked, the report opens
+  with "First: stop it spreading", before the technical detail, with the advice for that
+  kind of file. Otherwise the guidance stays in an appendix.
+- **`GET /v1/trace/stopncii?kind=image|video`** returns the steps, a plain-text version and
+  the links, for pages, bots and apps.
+- **The WhatsApp bot.** A message that mentions a leak, nudes, a morphed picture,
+  sextortion and the like gets the guidance in reply. The reply says the person need not
+  send the image to anyone, the bot included.

@@ -75,6 +75,7 @@ def build(*, suspect_sha256: str, suspect_size: int, suspect_type: str, result: 
     case.purpose = label.get("purpose")
     case.issued_at = signed.get("issued_at")
     case.suspect_sha256 = suspect_sha256
+    case.suspect_kind = suspect_type.split("/", 1)[0] if suspect_type.startswith(("image/", "video/")) else None
 
     rows_file = "".join([
         _row("SHA-256", suspect_sha256), _row("Size", f"{suspect_size:,} bytes"), _row("Type", suspect_type),
@@ -118,10 +119,15 @@ def build(*, suspect_sha256: str, suspect_size: int, suspect_type: str, result: 
         "   at /v1/trace/public-key.\n"
         "4. This PDF carries a C2PA manifest (readable with any C2PA tool, e.g. contentcredentials.org/verify)."
     )
+    # In an intimate-image case, stopping the spread comes before the technical detail.
+    guidance = f"<pre>{html.escape(takedown.stopncii_guidance(case))}</pre>"
+    first = f"<h2>First: stop it spreading</h2>{guidance}" if case.intimate else ""
+    appendix_b = "" if case.intimate else f"<h2>Appendix B: Stopping intimate images from spreading</h2>{guidance}"
     body = f"""
 <h1>Unleak evidence report</h1>
 <p class='sub'>Generated {generated} · Unleak 0.1.0</p>
 <p class='verdict'>{html.escape(_verdict(result, receipt, check))}</p>
+{first}
 <h2>Suspect file</h2><table>{rows_file}</table>
 <h2>Decoded mark</h2><table>{rows_mark}</table>
 <h2>Receipt</h2><table>{rows_receipt}</table>
@@ -130,7 +136,7 @@ def build(*, suspect_sha256: str, suspect_size: int, suspect_type: str, result: 
 person who shared the file, links a mark to a recipient. A receipt's signature proves the service issued
 that mark for that file at that time; it does not by itself prove who later shared the copy.</p>
 <h2>Appendix A: Platform grievance (IT Rules, 2021, rule 3(2))</h2><pre>{html.escape(takedown.grievance(case))}</pre>
-<h2>Appendix B: Stopping intimate images from spreading</h2><pre>{html.escape(takedown.stopncii_guidance(case))}</pre>
+{appendix_b}
 <p class='note'>Templates reflect the rules as of {takedown.AS_OF} and are not legal advice.</p>
 """
     story = pymupdf.Story(html=body, user_css=_CSS)

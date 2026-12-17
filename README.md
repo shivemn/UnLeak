@@ -496,6 +496,8 @@ Unleak where files are already shared, each using your own Unleak server
   email's attachments.
 - **DigiLocker** (`/digilocker.html`): sign in, pick an issued document, download a masked
   copy (Aadhaar keeps its last four digits).
+- **StopNCII guidance** (Trace's evidence report, `GET /v1/trace/stopncii`, the WhatsApp
+  bot): what to do when an intimate image or video is out, and which copy to report.
 
 ## Development
 
