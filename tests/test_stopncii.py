@@ -53,13 +53,13 @@ def test_a_traced_copy_keeps_the_photos_stopncii_fingerprint(name, fmt):
     reposted = _rgb(_bytes(marked, "JPEG", quality=75))  # what a platform's recompression does
     for copy in (marked, reposted):
         changed = int(np.count_nonzero(pdq(original) != pdq(copy)))
-        assert changed <= takedown.PDQ_BITS_CHANGED  # what the guidance tells people
-    assert takedown.PDQ_BITS_CHANGED < takedown.PDQ_MATCH_THRESHOLD
+        assert changed < takedown.PDQ_BITS_LIMIT  # what the guidance tells people
+    assert takedown.PDQ_BITS_LIMIT < takedown.PDQ_MATCH_THRESHOLD
 
 
 def test_which_copy_follows_how_stopncii_matches():
     photo = takedown.which_copy("image")
-    assert "your original also catches the copies you sent" in photo and "2 of 256 bits" in photo
+    assert "your original also catches the copies you sent" in photo and "under 8 of 256" in photo
     video = takedown.which_copy("video")
     assert "file-for-file" in video and "exact copy that is circulating" in video
     assert "photo" in takedown.which_copy(None) and "video" in takedown.which_copy(None)

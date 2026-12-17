@@ -41,9 +41,12 @@ class Case:
 
 
 # What Unleak's own changes do to a photo's StopNCII fingerprint (PDQ, 256 bits; platforms
-# treat a difference of up to 31 bits as the same photo). Measured on test photos, also
-# after JPEG recompression at quality 75; tests/test_stopncii.py keeps the Trace figure true.
-PDQ_BITS_CHANGED = 2
+# treat a difference of up to 31 bits as the same photo). Each Trace mark is random, so the
+# change varies: over 640 marked copies of four test photos (also after JPEG recompression at
+# quality 75) it was 0 to 2 bits, and up to 4 on one CI runner with another numpy. The
+# guidance says "under 8", with room to spare; tests/test_stopncii.py holds Trace to it.
+PDQ_BITS_TYPICAL = 2
+PDQ_BITS_LIMIT = 8
 PDQ_MATCH_THRESHOLD = 31
 
 LINKS = {
@@ -107,9 +110,10 @@ def which_copy(kind: str | None) -> str:
     if kind == "image":
         return ("StopNCII matches photos by how they look, so a case made from your original also "
                 "catches the copies you sent and recompressed reposts. Copies marked by Unleak's Trace "
-                f"or protected by its Shield still match: they change the fingerprint by at most "
-                f"{PDQ_BITS_CHANGED} of 256 bits, and platforms count up to {PDQ_MATCH_THRESHOLD} as the "
-                "same photo. A cropped or edited copy may need a case of its own.")
+                f"or protected by its Shield still match: they change the fingerprint by a few bits (usually "
+                f"0 to {PDQ_BITS_TYPICAL}, and under {PDQ_BITS_LIMIT} of 256 in Unleak's tests), and platforms "
+                f"count up to {PDQ_MATCH_THRESHOLD} as the same photo. A cropped or edited copy may need a case "
+                "of its own.")
     return ("StopNCII takes photos and videos. For a photo, your original is enough; for a video, use the "
             "exact copy that is circulating.")
 

@@ -212,9 +212,11 @@ use:
 
 - **Photos** are matched by how they look (PDQ). A case made from the original also
   catches the copies sent to others and recompressed reposts. Copies marked by Trace or
-  protected by Shield still match: on test photos, they changed the 256-bit fingerprint by
-  at most 2 bits, also after JPEG recompression, and platforms count up to 31 as the same
-  photo. `tests/test_stopncii.py` measures this on every run for Trace (with `pdqhash`).
+  protected by Shield still match. Each Trace mark is random, so the change varies: over
+  640 marked copies of four test photos, also after JPEG recompression, it was 0 to 2 bits
+  of the 256-bit fingerprint, and once 4 on a CI runner with another numpy. Platforms count
+  up to 31 as the same photo. The guidance says "under 8", and `tests/test_stopncii.py`
+  holds Trace to that on every run (with `pdqhash`).
 - **Videos** are matched only as exact files (MD5), so the case must be made from the very
   copy that is circulating.
 - Anyone who was under 18 in the image is sent to Take It Down (NCMEC). Every version of
