@@ -498,9 +498,12 @@ image from the repository's root, then register the app:
 ```bash
 docker build -f integrations/nextcloud/Dockerfile -t ghcr.io/shivemn/unleak-nextcloud:0.1.0 .
 docker push ghcr.io/shivemn/unleak-nextcloud:0.1.0
-occ app_api:app:register unleak --info-xml integrations/nextcloud/appinfo/info.xml \
-    --env UNLEAK_SERVER=https://unleak.example.org
+occ app_api:app:register unleak --info-xml integrations/nextcloud/appinfo/info.xml
 ```
+
+`info.xml` declares `UNLEAK_SERVER` (and an optional `UNLEAK_TOKEN`) as the app's settings:
+give your server's address there when AppAPI deploys it. Check `occ app_api:app:register
+--help` on your Nextcloud for how your AppAPI version takes them.
 
 The app keeps nothing. Each file goes to the Unleak server only while it is redacted, and
 every call to the app must carry AppAPI's signature. `tests/test_nextcloud_app.py` runs
