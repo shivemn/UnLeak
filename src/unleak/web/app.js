@@ -521,6 +521,47 @@ async function loadConfig() {
   $$(".max-mb").forEach((n) => { n.textContent = String(maxUploadMb); });
 }
 
+// ---- shared from the phone's share sheet ------------------------------------------------------
+// Installed Unleak appears in the share sheet; sw.js holds the shared file on the device and sends
+// the page here with ?shared=1. Put it in the Redact box, so pressing Redact is still the person's.
+
+async function pickUpShared() {
+  const shared = new URLSearchParams(location.search).get("shared");
+  if (!shared) return;
+  history.replaceState(null, "", "/");
+  if (shared === "unsupported") {
+    showError("Unleak got the shared file before it was ready on this phone, so it was not kept. Open Unleak once, then share the file again.");
+    return;
+  }
+  if (shared !== "1" || !("caches" in window)) {
+    if (shared === "none") showError("Nothing that Unleak can read was shared. Share a file, such as a PDF or a photo.");
+    return;
+  }
+  const box = await caches.open("unleak-share");
+  const held = await box.match("/shared-file");
+  await box.delete("/shared-file");
+  if (!held) return;
+  const name = decodeURIComponent(held.headers.get("X-Name") || "shared-file");
+  const blob = await held.blob();
+  const file = new File([blob], name, { type: blob.type });
+  const input = $("#redact-file");
+  const list = new DataTransfer();
+  list.items.add(file);
+  input.files = list.files;
+  input.dispatchEvent(new Event("change", { bubbles: true }));
+  selectTab($("#tab-redact"));
+  $("#tool")?.scrollIntoView();
+  if (Number(held.headers.get("X-More") || 0) > 0) {
+    showError(`Only ${name} was taken. Unleak redacts one file at a time: share the others one by one.`);
+  } else {
+    tooBig(file);
+  }
+}
+
+function registerWorker() {
+  if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => { /* sharing just won't offer Unleak */ });
+}
+
 // Anything unexpected: say so plainly instead of leaving a spinner turning.
 window.addEventListener("unhandledrejection", (e) => {
   console.error(e.reason);
@@ -550,4 +591,6 @@ document.addEventListener("DOMContentLoaded", () => {
   onScroll();
   $$(".cancel").forEach((b) => b.addEventListener("click", cancel));
   $$(".restart").forEach((b) => b.addEventListener("click", resetAll));
+  registerWorker();
+  pickUpShared();
 });

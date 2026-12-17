@@ -487,6 +487,8 @@ Unleak where files are already shared, each using your own Unleak server
 - **Browser extension** (`integrations/browser/`): files picked, dropped or pasted into
   an AI chat, or any website you allow, are redacted before the page receives them.
 - **WhatsApp**: forward a document or photo to your Unleak number, get it back redacted.
+- **Share from a phone**: install the page as an app and Unleak appears in Android's share
+  sheet; the shared file waits on the phone in the Redact box.
 
 ## Development
 

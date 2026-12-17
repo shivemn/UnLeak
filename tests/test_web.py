@@ -57,6 +57,25 @@ def test_no_inline_code_and_nothing_loaded_from_elsewhere():
     assert "innerHTML" not in js and "insertAdjacentHTML" not in js  # server text goes in as text only
 
 
+def test_the_installable_app_is_described_and_shared_files_need_its_worker(settings):
+    import json
+
+    c = TestClient(create_app(settings))
+    r = c.get("/manifest.webmanifest")
+    assert r.status_code == 200 and r.headers["content-type"].startswith("application/manifest+json")
+    manifest = json.loads(r.text)
+    target = manifest["share_target"]
+    assert target["action"] == "/share" and target["method"] == "POST"
+    assert target["enctype"] == "multipart/form-data" and target["params"]["files"][0]["name"] == "file"
+    for icon in manifest["icons"]:
+        assert c.get("/" + icon["src"]).headers["content-type"] == "image/png"
+    assert any(i.get("purpose") == "maskable" for i in manifest["icons"])
+    assert "javascript" in c.get("/sw.js").headers["content-type"]
+    # Before the worker runs, the server takes nothing: it points the person back to the page.
+    r = c.post("/share", files={"file": ("a.pdf", b"%PDF-1.4")}, follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/?shared=unsupported"
+
+
 def test_checking_on_a_job_does_not_use_up_the_rate_limit(settings):
     c = TestClient(create_app(replace(settings, requests_per_minute=2)))
     for _ in range(5):
@@ -214,3 +233,47 @@ def test_fits_a_phone_screen(browser_page, site):
     page.click("#redact-form summary")
     assert page.evaluate("document.scrollingElement.scrollWidth <= window.innerWidth")
     assert not errors, errors
+
+
+def test_a_file_shared_from_the_phone_lands_in_the_redact_box_without_reaching_the_server(browser_page, settings):
+    page, errors = browser_page
+    app = create_app(settings)
+    posted = []
+
+    @app.middleware("http")
+    async def note(request, call_next):
+        if request.method == "POST":
+            posted.append(request.url.path)
+        return await call_next(request)
+
+    server, url = _serve(app)
+    try:
+        page.goto(url)
+        page.evaluate("navigator.serviceWorker.ready")  # installed, as after "Add to Home screen"
+        page.reload()
+        page.wait_for_function("navigator.serviceWorker.controller !== null")
+        # What the share sheet does: POST the file to the manifest's share_target action.
+        with page.expect_navigation():
+            page.evaluate("""() => {
+                const form = document.createElement("form");
+                form.method = "POST"; form.action = "/share"; form.enctype = "multipart/form-data";
+                const input = document.createElement("input");
+                input.type = "file"; input.name = "file";
+                const list = new DataTransfer();
+                list.items.add(new File(["Call me on 98765 43210"], "note \u2013 \u0928\u093e\u092e.txt", {type: "text/plain"}));
+                input.files = list.files;
+                form.append(input); document.body.append(form); form.submit();
+            }""")
+        page.wait_for_function("document.querySelector('#redact-file').files.length === 1")
+        assert page.evaluate("document.querySelector('#redact-file').files[0].name") == "note \u2013 \u0928\u093e\u092e.txt"
+        assert page.evaluate("document.querySelector('#redact-file').files[0].size") == 22
+        assert "note" in page.inner_text("#panel-redact .drop-name")
+        assert page.url.rstrip("/") == url  # the ?shared=1 is tidied away
+        assert page.get_attribute("#tab-redact", "aria-selected") == "true"
+        assert posted == []  # held on the device; nothing went to the server
+        # Picked up once: a reload does not bring it back.
+        page.goto(url + "/?shared=1")
+        assert page.evaluate("document.querySelector('#redact-file').files.length") == 0
+        assert not errors, errors
+    finally:
+        server.should_exit = True

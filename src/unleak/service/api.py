@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import base64
 import json
+import mimetypes
 import threading
 import time
 from collections import Counter
@@ -26,7 +27,7 @@ from pathlib import Path
 
 from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import JSONResponse, PlainTextResponse, Response
+from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -84,6 +85,7 @@ class Approval(BaseModel):
 
 
 WEB = Path(__file__).resolve().parent.parent / "web"
+mimetypes.add_type("application/manifest+json", ".webmanifest")  # the installable app's manifest
 # The page loads only its own script, style and icon: no inline code, nothing from elsewhere.
 _PAGE_HEADERS = {
     "Content-Security-Policy": "default-src 'self'; img-src 'self' blob:; object-src 'none'; base-uri 'none'; "
@@ -455,6 +457,12 @@ def create_app(settings: Settings | None = None, service: JobService | None = No
     if whatsapp.configured(settings):
         app.include_router(wa := whatsapp.router(settings, service))
         app.state.whatsapp = wa.whatsapp
+
+    @app.post("/share", include_in_schema=False)
+    def shared_before_install():
+        # The phone's share sheet posts here only if Unleak's service worker (sw.js) is not running
+        # yet. The worker keeps shared files on the device; the server never reads this body.
+        return RedirectResponse("/?shared=unsupported", status_code=303)
 
     # Last, so every API route above wins: the page and its files at /.
     if WEB.is_dir():

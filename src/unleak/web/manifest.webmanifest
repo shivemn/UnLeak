@@ -1,0 +1,39 @@
+{
+  "name": "Unleak",
+  "short_name": "Unleak",
+  "description": "Remove personal data from documents, photos, videos and recordings, and check that it is really gone.",
+  "id": "/",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#111113",
+  "theme_color": "#111113",
+  "icons": [
+    {"src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png"},
+    {"src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png"},
+    {"src": "icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}
+  ],
+  "share_target": {
+    "action": "/share",
+    "method": "POST",
+    "enctype": "multipart/form-data",
+    "params": {
+      "title": "title",
+      "text": "text",
+      "files": [{
+        "name": "file",
+        "accept": [
+          "application/pdf", "image/*", "video/*", "audio/*", "text/*", "message/rfc822",
+          "application/msword", "application/vnd.ms-excel", "application/vnd.ms-powerpoint",
+          "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+          "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+          "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+          "application/vnd.oasis.opendocument.text", "application/rtf", "application/json",
+          ".pdf", ".docx", ".xlsx", ".pptx", ".odt", ".rtf", ".txt", ".csv", ".eml", ".msg",
+          ".jpg", ".jpeg", ".png", ".gif", ".webp", ".heic", ".tif", ".tiff",
+          ".mp4", ".mov", ".webm", ".mp3", ".m4a", ".wav", ".ogg", ".opus"
+        ]
+      }]
+    }
+  }
+}

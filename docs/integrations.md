@@ -63,3 +63,28 @@ Meta charges per conversation beyond its free allowance, and files sent over Wha
 pass through Meta, as they already do when shared there. `tests/test_whatsapp.py`
 simulates the Graph API: signature check, handshake, a document and a photo answered
 redacted, duplicates, text, and an unreadable file.
+
+## Share to Unleak from a phone
+
+Unleak's page can be installed as an app ("Install app" or "Add to Home screen" in the
+browser's menu). Once installed, **Unleak appears in the phone's share sheet**: share a
+PDF, photo, video or recording from any app and Unleak opens with the file already in
+the Redact box. Pressing Redact is still yours to do.
+
+- **The file stays on the phone until you press Redact.** The share sheet hands the file
+  to Unleak's service worker (`web/sw.js`), which holds it on the device for the page to
+  pick up once and then deletes it. The worker caches nothing else and intercepts no
+  other request.
+- **One file at a time.** If several are shared, the first is taken and the page says so.
+- **Where it works:** Chrome, Edge and Samsung Internet on Android, and installed Chrome
+  or Edge apps on ChromeOS and Windows. iPhones and iPads can install Unleak to the Home
+  Screen, but Safari does not let web apps receive shared files; use the page's file
+  picker there.
+- **HTTPS is required**, as for any installable app (`localhost` is allowed for testing).
+  The deployment in [deploy.md](deploy.md) already serves over HTTPS.
+- **If a file is shared before the worker has started** (for example, right after
+  installing), the server takes nothing: `POST /share` answers with a redirect to the page,
+  which asks you to open Unleak once and share again.
+
+`tests/test_web.py` checks the manifest and icons, the server's fallback, and, in a real
+browser, that a shared file lands in the Redact box without being sent to the server.
