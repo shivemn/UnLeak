@@ -494,6 +494,8 @@ Unleak where files are already shared, each using your own Unleak server
   personal data.
 - **Gmail add-on** (`integrations/gmail/`): one-time links to redacted copies of an
   email's attachments.
+- **DigiLocker** (`/digilocker.html`): sign in, pick an issued document, download a masked
+  copy (Aadhaar keeps its last four digits).
 
 ## Development
 

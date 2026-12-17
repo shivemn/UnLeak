@@ -36,7 +36,7 @@ from unleak import pipeline
 from unleak.core.contracts import FileKind, ImageMode, JobMode, JobOptions
 from unleak.core.sniff import UnsupportedFile, sniff
 from unleak.service.app_state import build_service
-from unleak.service.integrations import addins
+from unleak.service.integrations import addins, digilocker, whatsapp
 from unleak.service.jobs import JobError, JobService, kind_is_image, kind_is_media
 from unleak.service.security import BadToken, RateLimiter, check_token, ip_key, sign_token
 from unleak.service.settings import Settings
@@ -116,6 +116,11 @@ def _no_store(resp: Response) -> Response:
     return resp
 
 
+# Where other services post to Unleak. Integrations that people use from a browser
+# (DigiLocker) count against the limit like any upload.
+WEBHOOKS = ("/v1/integrations/whatsapp/",)
+
+
 def _rate_limited(request: Request) -> bool:
     """Uploads and changes count against a client's limit. Reading a job's state, its
     findings or report does not: the page checks on a job every few seconds, and a job ID
@@ -125,7 +130,7 @@ def _rate_limited(request: Request) -> bool:
         return False
     if request.method in ("GET", "HEAD") and (path.startswith("/v1/jobs/") or path == "/v1/config"):
         return False
-    if path.startswith("/v1/integrations/"):
+    if path.startswith(WEBHOOKS):
         return False  # webhooks: each is authenticated by its sender's signature, from a few addresses
     return True
 
@@ -464,7 +469,8 @@ def create_app(settings: Settings | None = None, service: JobService | None = No
 
     @app.get("/v1/config")
     def config():
-        return {"max_upload_mb": settings.max_upload_mb, "ready_ttl_s": settings.ready_ttl_s}
+        return {"max_upload_mb": settings.max_upload_mb, "ready_ttl_s": settings.ready_ttl_s,
+                "digilocker": digilocker.configured(settings)}
 
     @app.get("/metrics")
     def metrics_text():
@@ -475,11 +481,12 @@ def create_app(settings: Settings | None = None, service: JobService | None = No
 
     app.include_router(addins.router(settings))
 
-    from unleak.service.integrations import whatsapp
-
     if whatsapp.configured(settings):
         app.include_router(wa := whatsapp.router(settings, service))
         app.state.whatsapp = wa.whatsapp
+    if digilocker.configured(settings):
+        app.include_router(dl := digilocker.router(settings, service))
+        app.state.digilocker = dl.digilocker
 
     @app.post("/share", include_in_schema=False)
     def shared_before_install():

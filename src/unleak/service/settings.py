@@ -74,3 +74,10 @@ class Settings:
     whatsapp_verify_token: str = field(default_factory=lambda: _env("WHATSAPP_VERIFY_TOKEN", ""))
     whatsapp_app_secret: str = field(default_factory=lambda: _env("WHATSAPP_APP_SECRET", ""))
     whatsapp_graph_version: str = field(default_factory=lambda: _env("WHATSAPP_GRAPH_VERSION", "v23.0"))
+    # DigiLocker, as a registered Requester partner (see docs/integrations.md).
+    digilocker_client_id: str = field(default_factory=lambda: _env("DIGILOCKER_CLIENT_ID", ""))
+    digilocker_client_secret: str = field(default_factory=lambda: _env("DIGILOCKER_CLIENT_SECRET", ""))
+    digilocker_redirect_uri: str = field(default_factory=lambda: _env("DIGILOCKER_REDIRECT_URI", ""))
+    digilocker_base: str = field(default_factory=lambda: _env(
+        "DIGILOCKER_BASE", "https://digilocker.meripehchaan.gov.in/public"))
+    digilocker_scope: str = field(default_factory=lambda: _env("DIGILOCKER_SCOPE", ""))

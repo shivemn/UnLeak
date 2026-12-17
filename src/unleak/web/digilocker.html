@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#111113">
+<title>Unleak: masked copies from DigiLocker</title>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="stylesheet" href="style.css">
+<script src="digilocker.js" defer></script>
+</head>
+<body>
+<main class="tool">
+  <div class="wrap">
+    <p><a class="brand" href="/"><img src="favicon.svg" alt="" width="26" height="26"><span>Unleak</span></a></p>
+    <h2>Masked copies from DigiLocker</h2>
+    <p>Sign in with DigiLocker, pick one of your documents, and get a copy with personal data
+      removed, ready to share. Nothing is kept: the document is fetched, masked and handed to you.</p>
+
+    <section class="card" id="signin" hidden>
+      <p id="signin-note"></p>
+      <a class="btn btn-light" href="/v1/integrations/digilocker/start">Sign in with DigiLocker</a>
+    </section>
+
+    <section class="card" id="docs" hidden>
+      <label class="check"><input type="checkbox" id="keep-four" checked> Keep the last 4 digits of Aadhaar numbers (masked Aadhaar)</label>
+      <ul id="doc-list" class="findings"></ul>
+      <p id="doc-status" role="status" aria-live="polite"></p>
+      <button class="btn btn-ghost" id="signout" type="button">Sign out of DigiLocker here</button>
+    </section>
+
+    <section class="card error" id="unavailable" hidden>
+      <h3>DigiLocker is not set up on this Unleak server</h3>
+      <p>Its operator can turn it on: see docs/integrations.md.</p>
+    </section>
+
+    <p class="note">A masked copy no longer carries the issuer's digital signature. Anyone who must
+      verify the original can do so in DigiLocker.</p>
+  </div>
+</main>
+</body>
+</html>

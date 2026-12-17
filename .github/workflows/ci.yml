@@ -74,7 +74,7 @@ jobs:
           cache: pip
       - run: pip install -e ".[server,dev]" playwright
       - run: python -m playwright install --with-deps chromium
-      - run: pytest -q tests/test_web.py tests/test_browser_extension.py tests/test_outlook_addin.py tests/test_gmail_addon.py
+      - run: pytest -q tests/test_web.py tests/test_browser_extension.py tests/test_outlook_addin.py tests/test_gmail_addon.py tests/test_digilocker.py
 
   # Speed and memory per file type on two cores, roughly a 2-OCPU Oracle A1: see the run's summary.
   # Its own job, so it runs beside the tests and image builds instead of after them.

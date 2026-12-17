@@ -160,3 +160,44 @@ Set up, with [clasp](https://github.com/google/clasp) or the Apps Script editor:
 stand-ins for Gmail and the card builder. It covers a PDF redacted and downloaded once, a
 clean file, an unreadable one, inline pictures left out, the *Check again* path, and an
 unreachable server.
+
+## DigiLocker: masked copies of your documents
+
+People sign in with DigiLocker on `/digilocker.html`, pick one of their issued documents
+(Aadhaar, PAN, driving licence, marksheets and others DigiLocker issues as PDFs or pictures),
+and download a copy with personal data removed. For Aadhaar, the last four digits can stay,
+as on UIDAI's own masked Aadhaar. The QR code is covered, so it cannot be scanned for the
+details either.
+
+- **Nothing is stored.** The sign-in uses OAuth 2.0 with PKCE. DigiLocker's access token is
+  kept only in an encrypted, HTTP-only cookie that lasts at most 15 minutes and is sent
+  only to `/v1/integrations/digilocker/`. Each document is fetched when it is picked,
+  redacted in a job, handed back, and deleted.
+- **A masked copy is for sharing.** It no longer carries the issuer's digital signature;
+  anyone who must verify the original does so in DigiLocker.
+- Masking counts against the same rate limit as an upload. Only JSON requests can ask for a
+  copy, so another site cannot use a signed-in visitor's cookie.
+
+**Going live needs DigiLocker's approval.** Register as a Requester partner (DigiLocker's
+partner programme, through API Setu). You get a client ID and secret for the "DigiLocker
+Authorized Partner API". Register the callback
+`https://<your Unleak server>/v1/integrations/digilocker/callback` as the redirect URI and set:
+
+```bash
+UNLEAK_DIGILOCKER_CLIENT_ID=...
+UNLEAK_DIGILOCKER_CLIENT_SECRET=...
+UNLEAK_DIGILOCKER_REDIRECT_URI=https://unleak.example.org/v1/integrations/digilocker/callback
+# Only if DigiLocker gives you other endpoints or scopes:
+# UNLEAK_DIGILOCKER_BASE=https://digilocker.meripehchaan.gov.in/public
+# UNLEAK_DIGILOCKER_SCOPE=
+```
+
+Unleak calls `{base}/oauth2/1/authorize`, `{base}/oauth2/1/token`,
+`{base}/oauth2/2/files/issued` and `{base}/oauth2/1/file/{uri}`. Check them against the
+specification you receive on approval. Until the settings are given, the routes do not
+exist and the page says DigiLocker is not set up.
+
+`tests/test_digilocker.py` runs against a stand-in for DigiLocker that checks the PKCE
+verifier, client secret, redirect URI and bearer token. It masks a synthetic Aadhaar with
+and without the last four digits, and refuses forged cookies, sign-ins finished in another
+browser, and form posts. It also runs the whole sign-in and download in Chromium.
