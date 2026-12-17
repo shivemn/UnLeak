@@ -161,3 +161,10 @@ def test_the_sdk_needs_only_httpx():
     imports = {line.split()[1].split(".")[0] for line in source.splitlines() if line.startswith(("import ", "from "))}
     assert imports <= {"__future__", "asyncio", "base64", "collections", "json", "os", "time", "dataclasses",
                        "pathlib", "typing", "httpx"}
+
+
+def test_an_unreachable_server_is_a_typed_error():
+    with pytest.raises(unleak_client.Unreachable):
+        Unleak("http://127.0.0.1:9").check(b"x")
+    with pytest.raises(unleak_client.UnleakError):
+        asyncio.run(AsyncUnleak("http://127.0.0.1:9").check(b"x"))

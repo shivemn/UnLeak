@@ -508,6 +508,10 @@ Unleak where files are already shared, each using your own Unleak server
   only `httpx`.
 - **S3 trigger** (`integrations/s3`): files put in a bucket's `inbox/` come out redacted in
   `redacted/` (AWS Lambda, SAM template).
+- **Paperless-ngx** (`integrations/paperless`): documents redacted before Paperless stores
+  them, and those with personal data tagged.
+- **Nextcloud** (`integrations/nextcloud`): "Redact with Unleak" and "Check with Unleak" in
+  the Files menu.
 
 ## Development
 

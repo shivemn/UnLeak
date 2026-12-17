@@ -448,3 +448,62 @@ The function sends files to your Unleak server, so the server must be reachable 
 Lambda function, over the internet or inside your VPC. `tests/test_s3_trigger.py` runs
 the handler against simulated S3 (moto) and a real Unleak server. `cfn-lint` passes on the
 template; it has not been deployed from here.
+
+## Paperless-ngx: redact documents before they are stored
+
+`integrations/paperless` has two scripts for [Paperless-ngx](https://docs.paperless-ngx.com).
+They need only Python's standard library, which Paperless's image already has.
+
+- **`unleak_pre_consume.py`** redacts each incoming document **before Paperless reads it**:
+  Paperless hands it a working copy, and the script puts the redacted copy in its place.
+  The stored file, the OCR text and the search index then never hold what was removed. A
+  file Unleak does not read is left as it is. If Unleak cannot be reached, the document is
+  taken unredacted and the log says so; with `UNLEAK_REQUIRED=true`, Paperless refuses it
+  instead.
+- **`unleak_post_consume.py`** checks each stored document and, if it holds personal data,
+  tags it (`personal data`, or `UNLEAK_TAG`) and adds a note listing what was found,
+  masked. Use it alone to find documents to deal with, or after the pre-consume script to
+  see what is left.
+
+With Docker Compose, mount the folder and set, in Paperless's `webserver` service:
+
+```yaml
+    volumes:
+      - ./unleak-paperless:/usr/src/unleak:ro
+    environment:
+      PAPERLESS_PRE_CONSUME_SCRIPT: /usr/src/unleak/unleak_pre_consume.py
+      PAPERLESS_POST_CONSUME_SCRIPT: /usr/src/unleak/unleak_post_consume.py
+      UNLEAK_SERVER: https://unleak.example.org
+      UNLEAK_KEEP_LAST_FOUR_AADHAAR: "true"      # optional
+      PAPERLESS_API: http://localhost:8000       # for the post-consume script
+      PAPERLESS_API_TOKEN: <a Paperless API token>
+```
+
+`tests/test_paperless.py` runs both scripts as Paperless does, as separate processes with
+settings in the environment, against a real Unleak server and a stand-in Paperless API.
+
+## Nextcloud: "Redact with Unleak" in the Files menu
+
+`integrations/nextcloud` is a Nextcloud **ExApp**, run through Nextcloud's AppAPI. It adds two
+entries to the Files app's menu for any file:
+
+- **Redact with Unleak** saves a redacted copy beside the file (`NAME.redacted.EXT`, or
+  `NAME.redacted (2).EXT` if that is taken) and notifies the person how much was removed.
+  The original is not changed.
+- **Check with Unleak** notifies the person what the file gives away, masked.
+
+It needs AppAPI with a deploy daemon (Docker) on Nextcloud 30 or later. Build and push the
+image from the repository's root, then register the app:
+
+```bash
+docker build -f integrations/nextcloud/Dockerfile -t ghcr.io/shivemn/unleak-nextcloud:0.1.0 .
+docker push ghcr.io/shivemn/unleak-nextcloud:0.1.0
+occ app_api:app:register unleak --info-xml integrations/nextcloud/appinfo/info.xml \
+    --env UNLEAK_SERVER=https://unleak.example.org
+```
+
+The app keeps nothing. Each file goes to the Unleak server only while it is redacted, and
+every call to the app must carry AppAPI's signature. `tests/test_nextcloud_app.py` runs
+the app against a real Unleak server, with a stand-in for Nextcloud's files, notifications
+and menu. `appinfo/info.xml` validates against Nextcloud's app-store schema. It has not
+been installed in a Nextcloud from here.

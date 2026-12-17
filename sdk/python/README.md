@@ -30,5 +30,5 @@ a job, which the client polls until it is ready; pass `on_progress` to follow it
 has the same methods, as coroutines.
 
 Errors are `UnleakError`, with `status` and `detail`. Its subclasses are `Unsupported` (a kind
-of file Unleak does not take), `TooLarge`, `RateLimited` (with `retry_after`), `JobFailed`
-and `TimedOut`.
+of file Unleak does not take), `TooLarge`, `RateLimited` (with `retry_after`), `JobFailed`,
+`TimedOut` and `Unreachable`.

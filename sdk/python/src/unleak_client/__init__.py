@@ -24,7 +24,7 @@ from typing import IO, Any, Callable, Union
 import httpx
 
 __all__ = ["Unleak", "AsyncUnleak", "Redacted", "Report", "Finding", "Marked", "UnleakError", "Unsupported",
-           "TooLarge", "RateLimited", "JobFailed", "TimedOut"]
+           "TooLarge", "RateLimited", "JobFailed", "TimedOut", "Unreachable"]
 __version__ = "0.1.0"
 
 FileInput = Union[str, os.PathLike, bytes, IO[bytes]]
@@ -66,6 +66,10 @@ class JobFailed(UnleakError):
 
 class TimedOut(UnleakError):
     """The server took longer than the client was told to wait."""
+
+
+class Unreachable(UnleakError):
+    """The Unleak server could not be reached (a network error, or it is down)."""
 
 
 # ---- results ---------------------------------------------------------------------------------
@@ -342,8 +346,11 @@ class Unleak(_Base):
                     time.sleep(step.seconds)
                     step = op.send(None)
                     continue
-                r = self.http.request(step.method, self._url(step.path), files=step.files, data=step.data,
-                                      params=step.params, headers=self.headers)
+                try:
+                    r = self.http.request(step.method, self._url(step.path), files=step.files, data=step.data,
+                                          params=step.params, headers=self.headers)
+                except httpx.TransportError as exc:
+                    raise Unreachable(f"could not reach the Unleak server: {exc}") from exc
                 step = op.send(_Resp(r.status_code, r.headers, r.content))
         except StopIteration as done:
             return done.value
@@ -417,8 +424,11 @@ class AsyncUnleak(_Base):
                     await asyncio.sleep(step.seconds)
                     step = op.send(None)
                     continue
-                r = await self.http.request(step.method, self._url(step.path), files=step.files, data=step.data,
-                                            params=step.params, headers=self.headers)
+                try:
+                    r = await self.http.request(step.method, self._url(step.path), files=step.files,
+                                                data=step.data, params=step.params, headers=self.headers)
+                except httpx.TransportError as exc:
+                    raise Unreachable(f"could not reach the Unleak server: {exc}") from exc
                 step = op.send(_Resp(r.status_code, r.headers, r.content))
         except StopIteration as done:
             return done.value

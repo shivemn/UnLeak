@@ -47,7 +47,7 @@ jobs:
           fi
           pip install --force-reinstall --no-deps ~/jpeglib-wheel/*.whl
           python -c "from unleak.formats.image import jpeg; assert jpeg.writes_all_components()"
-      - run: ruff check src tests scripts sdk integrations/s3
+      - run: ruff check src tests scripts sdk integrations
       # nsjail, for the sandbox tests (Ubuntu 24.04 restricts user namespaces by default).
       - name: Build nsjail
         run: |

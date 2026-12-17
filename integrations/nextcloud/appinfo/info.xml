@@ -1,0 +1,43 @@
+<?xml version="1.0"?>
+<info xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      xsi:noNamespaceSchemaLocation="https://apps.nextcloud.com/schema/apps/info.xsd">
+    <id>unleak</id>
+    <name>Unleak</name>
+    <summary>Redact files and check what they give away, with your Unleak server</summary>
+    <description><![CDATA[Adds "Redact with Unleak" and "Check with Unleak" to the Files app's menu.
+
+Redacting saves a copy beside the file with personal data removed (Aadhaar, PAN, phone numbers, emails, faces, signatures, and what is hidden in the file), and checks the result. The original is not changed. Checking tells you what a file gives away, with values masked.
+
+Files are sent to your own Unleak server only while they are redacted; nothing is kept.]]></description>
+    <version>0.1.0</version>
+    <licence>agpl</licence>
+    <author>shivemn</author>
+    <namespace>Unleak</namespace>
+    <category>files</category>
+    <category>security</category>
+    <website>https://github.com/shivemn/UnLeak</website>
+    <bugs>https://github.com/shivemn/UnLeak/issues</bugs>
+    <repository type="git">https://github.com/shivemn/UnLeak</repository>
+    <dependencies>
+        <nextcloud min-version="30" max-version="33"/>
+    </dependencies>
+    <external-app>
+        <docker-install>
+            <registry>ghcr.io</registry>
+            <image>shivemn/unleak-nextcloud</image>
+            <image-tag>0.1.0</image-tag>
+        </docker-install>
+        <environment-variables>
+            <variable>
+                <name>UNLEAK_SERVER</name>
+                <display-name>Unleak server</display-name>
+                <description>Your Unleak server's address, e.g. https://unleak.example.org</description>
+            </variable>
+            <variable>
+                <name>UNLEAK_TOKEN</name>
+                <display-name>Access token</display-name>
+                <description>Only if your Unleak server sits behind a gateway that asks for one</description>
+            </variable>
+        </environment-variables>
+    </external-app>
+</info>
